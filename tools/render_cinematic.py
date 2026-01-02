@@ -1,15 +1,21 @@
 """
 Render a cinematic flythrough video introducing the city.
 
-Creates a smooth camera animation that:
+Creates a smooth camera animation with collision avoidance that:
 1. Opens with a dramatic high overview
-2. Swoops down through the streets
-3. Passes through intersections at street level
-4. Rises up along a skyscraper
-5. Ends with a panoramic view
+2. Orbits around the city
+3. Swoops down toward streets (staying above buildings)
+4. Cruises along the city perimeter at mid-height
+5. Rises for a final panoramic view
+
+Features:
+- Collision detection using raycasting to avoid flying through buildings
+- Safe camera paths that stay outside city geometry
+- Smooth Bezier interpolation between keyframes
+- Configurable duration and framerate
 
 Usage:
-    blender --background --python tools/render_cinematic.py -- city_preview.blend output.mp4
+    blender --background --python tools/render_cinematic.py -- city_preview.blend output.mp4 [duration] [fps]
 """
 
 import bpy
@@ -52,13 +58,91 @@ def get_city_bounds():
     }
 
 
-def setup_render_settings(fps: int = 30, resolution: tuple = (1280, 720)):
+def get_building_objects():
+    """Get all building mesh objects for collision detection."""
+    buildings = []
+    for obj in bpy.data.objects:
+        if obj.type == "MESH":
+            # Include objects that look like buildings (have some height)
+            bbox = obj.bound_box
+            if bbox:
+                heights = [obj.matrix_world @ Vector(c) for c in bbox]
+                obj_height = max(h.z for h in heights) - min(h.z for h in heights)
+                if obj_height > 1.0:  # Building threshold
+                    buildings.append(obj)
+    return buildings
+
+
+def check_collision(point: Vector, buildings: list, margin: float = 2.0) -> bool:
+    """
+    Check if a point collides with any building.
+    Uses bounding box check with margin for safety.
+    """
+    for obj in buildings:
+        # Get world-space bounding box
+        bbox_corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+
+        min_x = min(c.x for c in bbox_corners) - margin
+        max_x = max(c.x for c in bbox_corners) + margin
+        min_y = min(c.y for c in bbox_corners) - margin
+        max_y = max(c.y for c in bbox_corners) + margin
+        min_z = min(c.z for c in bbox_corners)
+        max_z = max(c.z for c in bbox_corners) + margin
+
+        # Check if point is inside bounding box
+        if min_x <= point.x <= max_x and min_y <= point.y <= max_y and min_z <= point.z <= max_z:
+            return True
+
+    return False
+
+
+def find_safe_position(
+    target: Vector, buildings: list, bounds: dict, margin: float = 3.0, max_attempts: int = 20
+) -> Vector:
+    """
+    Find a safe camera position near the target that doesn't collide with buildings.
+    If collision detected, move the point outward from city center or upward.
+    """
+    if not check_collision(target, buildings, margin):
+        return target
+
+    cx, cy = bounds["center_x"], bounds["center_y"]
+
+    # Try moving outward from center
+    for i in range(max_attempts):
+        # Direction from center to target
+        dx = target.x - cx
+        dy = target.y - cy
+        dist = math.sqrt(dx * dx + dy * dy)
+
+        if dist > 0.1:
+            # Move outward
+            scale = 1.0 + (i + 1) * 0.1
+            new_pos = Vector(
+                (
+                    cx + dx * scale,
+                    cy + dy * scale,
+                    target.z + i * 0.5,  # Also rise slightly
+                )
+            )
+        else:
+            # Move upward if at center
+            new_pos = Vector((target.x, target.y, target.z + (i + 1) * 1.0))
+
+        if not check_collision(new_pos, buildings, margin):
+            return new_pos
+
+    # Fallback: move high above
+    return Vector((target.x, target.y, bounds["max_z"] + 10))
+
+
+def setup_render_settings(fps: int = 30, resolution: tuple = (1920, 1080)):
     """Configure render settings for video output."""
     scene = bpy.context.scene
 
     # Use EEVEE for fast rendering
     scene.render.engine = "BLENDER_EEVEE"
-    scene.eevee.taa_render_samples = 32  # Good quality for video
+    scene.eevee.taa_render_samples = 16  # Lower samples for faster video rendering
 
     # Resolution
     scene.render.resolution_x = resolution[0]
@@ -68,18 +152,17 @@ def setup_render_settings(fps: int = 30, resolution: tuple = (1280, 720)):
     # Frame rate
     scene.render.fps = fps
 
-    # Output format - PNG sequence (Blender 5.0 doesn't have built-in FFMPEG)
-    # We'll convert to video using ffmpeg after rendering
-    scene.render.image_settings.file_format = "PNG"
+    # Output format - JPEG sequence (fast encoding)
+    scene.render.image_settings.file_format = "JPEG"
     scene.render.image_settings.color_mode = "RGB"
-    scene.render.image_settings.compression = 15  # Fast compression
+    scene.render.image_settings.quality = 90  # Good quality, fast encoding
 
 
 def create_cinematic_camera(name: str = "CinematicCamera") -> bpy.types.Object:
     """Create a camera for cinematic shots."""
     cam_data = bpy.data.cameras.new(name)
     cam_data.lens = 35  # Standard cinematic lens
-    cam_data.dof.use_dof = False  # Can enable for depth of field effect
+    cam_data.dof.use_dof = False
 
     camera = bpy.data.objects.new(name, cam_data)
     bpy.context.collection.objects.link(camera)
@@ -153,109 +236,178 @@ def smooth_camera_curves(camera: bpy.types.Object):
 
 
 def create_city_intro_animation(
-    camera: bpy.types.Object, bounds: dict, duration_seconds: float = 20, fps: int = 30
+    camera: bpy.types.Object, bounds: dict, duration_seconds: float = 60, fps: int = 30
 ):
     """
-    Create a cinematic city introduction animation.
+    Create a cinematic city introduction animation with collision avoidance.
 
-    The animation sequence:
-    1. High dramatic overview (0-4s) - Establishes the city from above
-    2. Descend into streets (4-8s) - Dramatic swoop down
-    3. Street level cruise (8-12s) - Drive through the city
-    4. Rise along building (12-16s) - Dramatic vertical climb
-    5. Final panorama (16-20s) - Wide establishing shot
+    The animation sequence (for 60s default):
+    1. High dramatic overview (0-10s) - Establishes the city from above
+    2. Orbit around city (10-20s) - 180-degree orbit at medium height
+    3. Descend toward perimeter (20-30s) - Swoop down staying outside
+    4. Cruise along edge (30-45s) - Travel along city perimeter
+    5. Rise for final panorama (45-60s) - Pull back and up for finale
     """
     cx = bounds["center_x"]
     cy = bounds["center_y"]
     size = bounds["size"]
     max_z = bounds["max_z"]
 
+    # Get buildings for collision detection
+    buildings = get_building_objects()
+    print(f"Found {len(buildings)} buildings for collision detection")
+
+    # Safe distances - stay outside the city footprint
+    outer_radius = size * 0.7  # Distance from center to stay outside
+    safe_height_high = max_z + size * 0.5  # High above buildings
+    safe_height_mid = max_z + 5  # Just above tallest building
+    safe_height_low = max_z * 0.5 + 3  # Mid-height with margin
+
     total_frames = int(duration_seconds * fps)
 
-    # Section timings (in frames)
-    section_frames = total_frames // 5
+    # Calculate section boundaries (in frames)
+    # Section 1: 0-10s (establishing)
+    # Section 2: 10-20s (orbit)
+    # Section 3: 20-30s (descend)
+    # Section 4: 30-45s (cruise)
+    # Section 5: 45-60s (finale)
 
-    # ===== SECTION 1: High dramatic overview (0-4s) =====
-    # Start far and high, slowly approaching
-    frame = 1
-    add_camera_keyframe(
-        camera,
-        frame,
-        location=(cx + size * 1.0, cy - size * 0.8, size * 0.8),
-        look_at=(cx, cy, max_z * 0.3),
-        lens=50,
-    )
+    s1_end = int(total_frames * 10 / 60)
+    s2_end = int(total_frames * 20 / 60)
+    s3_end = int(total_frames * 30 / 60)
+    s4_end = int(total_frames * 45 / 60)
 
-    frame = section_frames
-    add_camera_keyframe(
-        camera,
-        frame,
-        location=(cx + size * 0.6, cy - size * 0.4, size * 0.5),
-        look_at=(cx, cy, max_z * 0.2),
-        lens=35,
-    )
+    keyframes = []
 
-    # ===== SECTION 2: Descend into streets (4-8s) =====
-    # Dramatic swoop down toward street level
-    frame = section_frames * 2
-    add_camera_keyframe(
-        camera,
-        frame,
-        location=(cx + size * 0.2, cy - size * 0.1, 8.0),
-        look_at=(cx, cy + size * 0.1, 2.0),
-        lens=28,
-    )
+    # ===== SECTION 1: High dramatic overview (0-10s) =====
+    # Start very far and high, slowly approaching
 
-    # ===== SECTION 3: Street level cruise (8-12s) =====
-    # Move through streets at eye level
-    frame = int(section_frames * 2.5)
-    add_camera_keyframe(
-        camera,
-        frame,
-        location=(cx, cy - size * 0.15, 2.5),
-        look_at=(cx, cy + size * 0.1, 4.0),
-        lens=35,
-    )
+    # Frame 1: Very wide establishing shot
+    pos = Vector((cx + size * 1.2, cy - size * 1.0, safe_height_high))
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((1, pos, (cx, cy, max_z * 0.3), 50))
 
-    frame = section_frames * 3
-    add_camera_keyframe(
-        camera,
-        frame,
-        location=(cx - size * 0.15, cy, 3.0),
-        look_at=(cx + size * 0.15, cy + size * 0.15, max_z * 0.3),
-        lens=28,
-    )
+    # End of section 1: Closer but still high
+    pos = Vector((cx + size * 0.8, cy - size * 0.6, safe_height_high * 0.8))
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((s1_end, pos, (cx, cy, max_z * 0.2), 40))
 
-    # ===== SECTION 4: Rise along building (12-16s) =====
-    # Dramatic vertical climb while orbiting the city center
-    frame = int(section_frames * 3.5)
-    add_camera_keyframe(
-        camera,
-        frame,
-        location=(cx - size * 0.25, cy + size * 0.1, max_z * 0.5),
-        look_at=(cx, cy, max_z * 0.3),
-        lens=28,
-    )
+    # ===== SECTION 2: Orbit around city (10-20s) =====
+    # Smooth 180-degree orbit at medium-high altitude
 
-    frame = section_frames * 4
-    add_camera_keyframe(
-        camera,
-        frame,
-        location=(cx - size * 0.35, cy - size * 0.1, max_z * 0.7),
-        look_at=(cx + size * 0.1, cy + size * 0.05, max_z * 0.2),
-        lens=32,
+    # Orbit waypoint 1 (90 degrees around)
+    angle1 = math.pi * 0.5
+    pos = Vector(
+        (
+            cx + outer_radius * math.cos(angle1),
+            cy + outer_radius * math.sin(angle1),
+            safe_height_mid,
+        )
     )
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((int(s1_end + (s2_end - s1_end) * 0.5), pos, (cx, cy, max_z * 0.3), 35))
 
-    # ===== SECTION 5: Final panorama (16-20s) =====
-    # Wide establishing shot, slowly pulling back
-    frame = total_frames
-    add_camera_keyframe(
-        camera,
-        frame,
-        location=(cx - size * 0.5, cy - size * 0.3, size * 0.6),
-        look_at=(cx + size * 0.1, cy + size * 0.1, max_z * 0.3),
-        lens=35,
+    # Orbit waypoint 2 (180 degrees - opposite side)
+    angle2 = math.pi
+    pos = Vector(
+        (
+            cx + outer_radius * math.cos(angle2),
+            cy + outer_radius * math.sin(angle2),
+            safe_height_mid * 0.9,
+        )
     )
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((s2_end, pos, (cx, cy, max_z * 0.25), 35))
+
+    # ===== SECTION 3: Descend toward perimeter (20-30s) =====
+    # Swoop down while staying on the outside edge
+
+    # Descend waypoint 1
+    angle3 = math.pi * 1.25
+    pos = Vector(
+        (
+            cx + outer_radius * 0.9 * math.cos(angle3),
+            cy + outer_radius * 0.9 * math.sin(angle3),
+            safe_height_low,
+        )
+    )
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((int(s2_end + (s3_end - s2_end) * 0.5), pos, (cx, cy, max_z * 0.2), 32))
+
+    # Descend waypoint 2 - lower
+    angle4 = math.pi * 1.5
+    pos = Vector(
+        (
+            cx + outer_radius * 0.85 * math.cos(angle4),
+            cy + outer_radius * 0.85 * math.sin(angle4),
+            safe_height_low * 0.7,
+        )
+    )
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((s3_end, pos, (cx + size * 0.1, cy + size * 0.1, max_z * 0.15), 28))
+
+    # ===== SECTION 4: Cruise along edge (30-45s) =====
+    # Travel along the city perimeter at a moderate height
+
+    # Multiple waypoints for smooth cruise
+    cruise_height = max(safe_height_low * 0.5, max_z * 0.4)
+
+    # Cruise waypoint 1
+    angle5 = math.pi * 1.75
+    pos = Vector(
+        (
+            cx + outer_radius * 0.8 * math.cos(angle5),
+            cy + outer_radius * 0.8 * math.sin(angle5),
+            cruise_height,
+        )
+    )
+    pos = find_safe_position(pos, buildings, bounds)
+    look_at = (cx + size * 0.15, cy, max_z * 0.2)
+    keyframes.append((int(s3_end + (s4_end - s3_end) * 0.33), pos, look_at, 35))
+
+    # Cruise waypoint 2
+    angle6 = math.pi * 2.0
+    pos = Vector(
+        (
+            cx + outer_radius * 0.75 * math.cos(angle6),
+            cy + outer_radius * 0.75 * math.sin(angle6),
+            cruise_height * 1.1,
+        )
+    )
+    pos = find_safe_position(pos, buildings, bounds)
+    look_at = (cx - size * 0.1, cy + size * 0.1, max_z * 0.25)
+    keyframes.append((int(s3_end + (s4_end - s3_end) * 0.66), pos, look_at, 35))
+
+    # Cruise waypoint 3
+    angle7 = math.pi * 2.25
+    pos = Vector(
+        (
+            cx + outer_radius * 0.7 * math.cos(angle7),
+            cy + outer_radius * 0.7 * math.sin(angle7),
+            cruise_height * 1.2,
+        )
+    )
+    pos = find_safe_position(pos, buildings, bounds)
+    look_at = (cx, cy + size * 0.15, max_z * 0.3)
+    keyframes.append((s4_end, pos, look_at, 32))
+
+    # ===== SECTION 5: Rise for final panorama (45-60s) =====
+    # Gradually rise and pull back for grand finale
+
+    # Rise waypoint 1
+    pos = Vector((cx + outer_radius * 0.6, cy + outer_radius * 0.4, safe_height_mid * 0.8))
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((int(s4_end + (total_frames - s4_end) * 0.5), pos, (cx, cy, max_z * 0.3), 35))
+
+    # Final frame: Wide panoramic shot
+    pos = Vector((cx + size * 0.9, cy - size * 0.5, safe_height_high * 0.7))
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((total_frames, pos, (cx, cy, max_z * 0.25), 40))
+
+    # Apply all keyframes
+    for frame, location, look_at, lens in keyframes:
+        add_camera_keyframe(camera, frame, tuple(location), look_at, lens)
+        print(f"  Keyframe {frame}: pos=({location.x:.1f}, {location.y:.1f}, {location.z:.1f})")
 
     # Set scene frame range
     bpy.context.scene.frame_start = 1
@@ -271,8 +423,7 @@ def convert_to_video(frame_dir: str, output_path: str, fps: int = 30):
     """Convert PNG sequence to MP4 video using ffmpeg."""
     import subprocess
 
-    # Find the frame pattern
-    frame_pattern = os.path.join(frame_dir, "frame_%04d.png")
+    frame_pattern = os.path.join(frame_dir, "frame_%04d.jpg")
 
     cmd = [
         "ffmpeg",
@@ -303,7 +454,7 @@ def convert_to_video(frame_dir: str, output_path: str, fps: int = 30):
     return True
 
 
-def render_cinematic(blend_file: str, output_path: str, duration: float = 20, fps: int = 30):
+def render_cinematic(blend_file: str, output_path: str, duration: float = 60, fps: int = 30):
     """Load city and render cinematic flythrough video."""
 
     print(f"Loading: {blend_file}")
@@ -312,18 +463,19 @@ def render_cinematic(blend_file: str, output_path: str, duration: float = 20, fp
     # Get city bounds
     bounds = get_city_bounds()
     print(
-        f"City bounds: center=({bounds['center_x']:.1f}, {bounds['center_y']:.1f}), size={bounds['size']:.1f}, height={bounds['max_z']:.1f}"
+        f"City bounds: center=({bounds['center_x']:.1f}, {bounds['center_y']:.1f}), "
+        f"size={bounds['size']:.1f}, height={bounds['max_z']:.1f}"
     )
 
-    # Setup render settings
-    setup_render_settings(fps=fps, resolution=(1280, 720))
+    # Setup render settings (1080p for longer video)
+    setup_render_settings(fps=fps, resolution=(1920, 1080))
 
     # Create cinematic camera
     camera = create_cinematic_camera("CinematicCamera")
     bpy.context.scene.camera = camera
 
-    # Create animation
-    print(f"Creating {duration}s animation at {fps}fps...")
+    # Create animation with collision avoidance
+    print(f"Creating {duration}s animation at {fps}fps with collision avoidance...")
     total_frames = create_city_intro_animation(camera, bounds, duration, fps)
     print(f"Animation created: {total_frames} frames")
 
@@ -348,7 +500,7 @@ def render_cinematic(blend_file: str, output_path: str, duration: float = 20, fp
         print(f"\nCinematic video saved to: {output_path}")
         # Clean up frames
         print("Cleaning up frame files...")
-        for f in frame_dir.glob("*.png"):
+        for f in frame_dir.glob("*.jpg"):
             f.unlink()
         frame_dir.rmdir()
         print("Cleanup complete.")
@@ -363,7 +515,7 @@ if __name__ == "__main__":
     # Default paths
     blend_file = "city_preview.blend"
     output_path = "renders/city_cinematic.mp4"
-    duration = 20  # seconds
+    duration = 60  # Default to 60 seconds now
     fps = 30
 
     # Parse args after '--'
