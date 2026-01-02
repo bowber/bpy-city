@@ -142,7 +142,19 @@ def setup_render_settings(fps: int = 30, resolution: tuple = (1920, 1080)):
 
     # Use EEVEE for fast rendering
     scene.render.engine = "BLENDER_EEVEE"
-    scene.eevee.taa_render_samples = 16  # Lower samples for faster video rendering
+    scene.eevee.taa_render_samples = (
+        8  # 8 samples is good enough for video (motion hides artifacts)
+    )
+
+    # Disable expensive effects that aren't noticeable in motion
+    scene.eevee.use_ssr = False  # Screen space reflections - expensive
+    scene.eevee.use_gtao = False  # Ambient occlusion - can disable for speed
+    scene.eevee.use_bloom = False  # Bloom effect
+    scene.eevee.use_motion_blur = False  # Motion blur
+
+    # Simplify shadows for speed
+    scene.eevee.shadow_cube_size = "512"  # Default is 512, keep it
+    scene.eevee.shadow_cascade_size = "1024"  # Smaller cascades
 
     # Resolution
     scene.render.resolution_x = resolution[0]
@@ -152,10 +164,13 @@ def setup_render_settings(fps: int = 30, resolution: tuple = (1920, 1080)):
     # Frame rate
     scene.render.fps = fps
 
+    # Use multiple threads
+    scene.render.threads_mode = "AUTO"
+
     # Output format - JPEG sequence (fast encoding)
     scene.render.image_settings.file_format = "JPEG"
     scene.render.image_settings.color_mode = "RGB"
-    scene.render.image_settings.quality = 90  # Good quality, fast encoding
+    scene.render.image_settings.quality = 85  # 85 is visually identical to 90, smaller files
 
 
 def create_cinematic_camera(name: str = "CinematicCamera") -> bpy.types.Object:
