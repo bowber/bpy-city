@@ -213,267 +213,126 @@ def render_city_previews(blend_file: str, output_dir: str):
 
     # Define camera positions (name, location, look_at, lens)
     # Human eye height ~1.7m, car interior ~1.2m
+    # Reduced to 16 key views for faster iteration
     eye_height = 1.7
     car_height = 1.2
 
     views = [
-        # ============ FAR OVERVIEW SHOTS (8 views) ============
-        # High corner views from all 4 corners
+        # ============ OVERVIEW SHOTS (4 views) ============
+        # High corner view - main establishing shot
         (
-            "far_overview_ne",
+            "overview_corner",
             (center_x + city_size * 0.7, center_y + city_size * 0.5, city_size * 0.6),
             (center_x, center_y, 0),
             35,
         ),
+        # Bird's eye - top down center
         (
-            "far_overview_nw",
-            (center_x - city_size * 0.7, center_y + city_size * 0.5, city_size * 0.6),
-            (center_x, center_y, 0),
-            35,
-        ),
-        (
-            "far_overview_se",
-            (center_x + city_size * 0.7, center_y - city_size * 0.5, city_size * 0.6),
-            (center_x, center_y, 0),
-            35,
-        ),
-        (
-            "far_overview_sw",
-            (center_x - city_size * 0.7, center_y - city_size * 0.5, city_size * 0.6),
-            (center_x, center_y, 0),
-            35,
-        ),
-        # Bird's eye views - center and quadrants
-        (
-            "far_birds_eye_center",
+            "birds_eye",
             (center_x, center_y, city_size * 0.8),
             (center_x, center_y, 0),
             50,
         ),
+        # Mid-level district view
         (
-            "far_birds_eye_north",
-            (center_x, center_y + city_size * 0.25, city_size * 0.6),
-            (center_x, center_y + city_size * 0.25, 0),
-            50,
-        ),
-        (
-            "far_birds_eye_south",
-            (center_x, center_y - city_size * 0.25, city_size * 0.6),
-            (center_x, center_y - city_size * 0.25, 0),
-            50,
-        ),
-        (
-            "far_birds_eye_east",
-            (center_x + city_size * 0.25, center_y, city_size * 0.6),
-            (center_x + city_size * 0.25, center_y, 0),
-            50,
-        ),
-        # ============ MID-DISTANCE SHOTS (8 views) ============
-        # Mid-height views looking at different city sections
-        # Position further from center to avoid being inside buildings
-        (
-            "mid_district_center",
+            "district_view",
             (center_x + city_size * 0.45, center_y - city_size * 0.45, city_size * 0.35),
             (center_x, center_y, max_z * 0.2),
             35,
         ),
+        # Rooftop panorama
         (
-            "mid_district_north",
-            (center_x, center_y + city_size * 0.4, city_size * 0.25),
-            (center_x, center_y + city_size * 0.1, max_z * 0.2),
-            35,
-        ),
-        (
-            "mid_district_south",
-            (center_x, center_y - city_size * 0.4, city_size * 0.25),
-            (center_x, center_y - city_size * 0.1, max_z * 0.2),
-            35,
-        ),
-        (
-            "mid_district_east",
-            (center_x + city_size * 0.4, center_y, city_size * 0.25),
-            (center_x + city_size * 0.1, center_y, max_z * 0.2),
-            35,
-        ),
-        (
-            "mid_district_west",
-            (center_x - city_size * 0.4, center_y, city_size * 0.25),
-            (center_x - city_size * 0.1, center_y, max_z * 0.2),
-            35,
-        ),
-        # Rooftop views from different buildings
-        (
-            "mid_rooftop_central",
-            (center_x, center_y, max_z * 0.7),
-            (center_x + city_size * 0.3, center_y + city_size * 0.2, 0),
-            28,
-        ),
-        (
-            "mid_rooftop_north",
-            (center_x, center_y + city_size * 0.2, max_z * 0.5),
-            (center_x, center_y - city_size * 0.2, 0),
-            35,
-        ),
-        (
-            "mid_rooftop_panorama",
+            "rooftop_panorama",
             (center_x - city_size * 0.1, center_y - city_size * 0.1, max_z * 0.6),
             (center_x + city_size * 0.2, center_y + city_size * 0.3, max_z * 0.2),
             24,
         ),
-        # ============ STREET LEVEL SHOTS (8 views) ============
-        # Pedestrian views at different intersections
-        # Position cameras at actual road intersections - use larger offsets for small cities
+        # ============ STREET LEVEL SHOTS (6 views) ============
+        # Pedestrian at intersection
         (
-            "street_intersection_center",
+            "intersection",
             (center_x - city_size * 0.15, center_y - city_size * 0.15, eye_height),
             (center_x + city_size * 0.15, center_y + city_size * 0.15, max_z * 0.25),
             28,
         ),
+        # Street corridor - looking down street
         (
-            "street_intersection_ne",
-            (center_x + city_size * 0.2, center_y + city_size * 0.2, eye_height),
-            (center_x, center_y, max_z * 0.3),
-            28,
-        ),
-        (
-            "street_intersection_sw",
-            (center_x - city_size * 0.2, center_y - city_size * 0.2, eye_height),
-            (center_x, center_y, max_z * 0.3),
-            28,
-        ),
-        # Street corridor views
-        (
-            "street_corridor_ns",
+            "street_corridor",
             (center_x, center_y - city_size * 0.3, eye_height),
             (center_x, center_y + city_size * 0.2, eye_height),
             35,
         ),
+        # Sidewalk view
         (
-            "street_corridor_ew",
-            (center_x - city_size * 0.3, center_y, eye_height),
-            (center_x + city_size * 0.2, center_y, eye_height),
-            35,
-        ),
-        (
-            "street_corridor_diagonal",
-            (center_x - city_size * 0.25, center_y - city_size * 0.25, eye_height),
-            (center_x + city_size * 0.15, center_y + city_size * 0.15, eye_height * 2),
-            35,
-        ),
-        # Sidewalk detail shots
-        (
-            "street_sidewalk_north",
+            "sidewalk",
             (center_x + city_size * 0.15, center_y + city_size * 0.15, eye_height),
             (center_x + city_size * 0.15, center_y - city_size * 0.1, eye_height),
             40,
         ),
+        # Driver POV
         (
-            "street_sidewalk_south",
-            (center_x - city_size * 0.15, center_y - city_size * 0.15, eye_height),
-            (center_x - city_size * 0.15, center_y + city_size * 0.1, eye_height),
-            40,
-        ),
-        # ============ CLOSE-UP / DETAIL SHOTS (8 views) ============
-        # Driver POV shots at different locations
-        (
-            "close_driver_center",
+            "driver_pov",
             (center_x, center_y, car_height),
             (center_x + city_size * 0.2, center_y, car_height),
             50,
         ),
+        # Third person car follow
         (
-            "close_driver_north",
-            (center_x, center_y + city_size * 0.15, car_height),
-            (center_x, center_y - city_size * 0.15, car_height),
-            50,
-        ),
-        (
-            "close_driver_turning",
-            (center_x - city_size * 0.1, center_y, car_height),
-            (center_x, center_y + city_size * 0.15, car_height),
-            45,
-        ),
-        # Very close ground level
-        (
-            "close_ground_dramatic",
-            (center_x, center_y - city_size * 0.05, 0.5),
-            (center_x, center_y + city_size * 0.05, max_z),
-            18,
-        ),
-        (
-            "close_bench_view",
-            (center_x + city_size * 0.1, center_y + city_size * 0.1, 0.8),
-            (center_x - city_size * 0.05, center_y - city_size * 0.05, max_z * 0.5),
-            24,
-        ),
-        (
-            "close_laying_down",
-            (center_x + city_size * 0.15, center_y + city_size * 0.15, 0.3),
-            (center_x - city_size * 0.1, center_y - city_size * 0.1, max_z * 0.8),
-            18,
-        ),
-        # Third person / chase cam style
-        (
-            "close_third_person_a",
+            "third_person",
             (center_x - city_size * 0.15, center_y - 0.8, 2.5),
             (center_x + city_size * 0.1, center_y, 1.0),
             40,
         ),
+        # Dramatic low angle looking up at buildings
         (
-            "close_third_person_b",
-            (center_x + city_size * 0.1, center_y + city_size * 0.1, 3.0),
-            (center_x - city_size * 0.05, center_y - city_size * 0.05, 1.0),
-            40,
+            "dramatic_lookup",
+            (center_x, center_y - city_size * 0.05, 0.5),
+            (center_x, center_y + city_size * 0.05, max_z),
+            18,
         ),
-        # ============ CORNER / EDGE COVERAGE (8 views) ============
-        # Ensure we cover the outer 20% of city edges
+        # ============ DETAIL / ATMOSPHERE SHOTS (4 views) ============
+        # Bench sitting view
         (
-            "edge_north_street",
+            "bench_view",
+            (center_x + city_size * 0.1, center_y + city_size * 0.1, 0.8),
+            (center_x - city_size * 0.05, center_y - city_size * 0.05, max_z * 0.5),
+            24,
+        ),
+        # Laying in park looking up
+        (
+            "park_view",
+            (center_x + city_size * 0.15, center_y + city_size * 0.15, 0.3),
+            (center_x - city_size * 0.1, center_y - city_size * 0.1, max_z * 0.8),
+            18,
+        ),
+        # ============ EDGE COVERAGE (2 views) ============
+        # North edge street
+        (
+            "edge_north",
             (center_x, center_y + city_size * 0.35, eye_height),
             (center_x, center_y + city_size * 0.1, eye_height),
             35,
         ),
+        # Corner block view
         (
-            "edge_south_street",
-            (center_x, center_y - city_size * 0.35, eye_height),
-            (center_x, center_y - city_size * 0.1, eye_height),
-            35,
-        ),
-        (
-            "edge_east_street",
-            (center_x + city_size * 0.35, center_y, eye_height),
-            (center_x + city_size * 0.1, center_y, eye_height),
-            35,
-        ),
-        (
-            "edge_west_street",
-            (center_x - city_size * 0.35, center_y, eye_height),
-            (center_x - city_size * 0.1, center_y, eye_height),
-            35,
-        ),
-        # Corner block views
-        (
-            "edge_corner_ne",
+            "corner_block",
             (center_x + city_size * 0.3, center_y + city_size * 0.3, eye_height * 2),
             (center_x + city_size * 0.15, center_y + city_size * 0.15, eye_height),
             35,
         ),
+        # ============ ADDITIONAL ANGLES (2 views) ============
+        # Opposite corner overview
         (
-            "edge_corner_nw",
-            (center_x - city_size * 0.3, center_y + city_size * 0.3, eye_height * 2),
-            (center_x - city_size * 0.15, center_y + city_size * 0.15, eye_height),
+            "overview_opposite",
+            (center_x - city_size * 0.7, center_y - city_size * 0.5, city_size * 0.6),
+            (center_x, center_y, 0),
             35,
         ),
+        # Window view from building
         (
-            "edge_corner_se",
-            (center_x + city_size * 0.3, center_y - city_size * 0.3, eye_height * 2),
-            (center_x + city_size * 0.15, center_y - city_size * 0.15, eye_height),
-            35,
-        ),
-        (
-            "edge_corner_sw",
-            (center_x - city_size * 0.3, center_y - city_size * 0.3, eye_height * 2),
-            (center_x - city_size * 0.15, center_y - city_size * 0.15, eye_height),
+            "window_view",
+            (center_x, center_y + city_size * 0.2, max_z * 0.5),
+            (center_x, center_y - city_size * 0.2, 0),
             35,
         ),
     ]

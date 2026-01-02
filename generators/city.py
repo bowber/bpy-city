@@ -38,8 +38,9 @@ class AssetLibrary:
             "cars": [],
             "trucks": [],
             "special_vehicles": [],
-            # Nature (Nature Kit)
-            "trees": [],
+            # Nature (Nature Kit) - separate temperate and tropical trees
+            "trees": [],  # Temperate trees only (no palms)
+            "trees_tropical": [],  # Palm trees for tropical biome
             "bushes": [],
             "flowers": [],
             # Roads (City Kit Roads)
@@ -85,7 +86,11 @@ class AssetLibrary:
             for f in nature_dir.glob("*.glb"):
                 name = f.stem
                 if "tree" in name:
-                    categories["trees"].append(str(f))
+                    # Separate palm/tropical trees from temperate trees
+                    if "palm" in name.lower():
+                        categories["trees_tropical"].append(str(f))
+                    else:
+                        categories["trees"].append(str(f))
                 elif any(x in name for x in ["bush", "plant_bush"]):
                     categories["bushes"].append(str(f))
                 elif "flower" in name:
@@ -209,7 +214,7 @@ class AssetCityGenerator:
         # City parameters
         self.block_size = 4.0  # Size of each city block
         self.road_width = 1.0
-        self.building_spacing = 0.2
+        self.building_spacing = 0.4  # Increased from 0.2 for more realistic gaps
 
         # Stats
         self.stats = {
@@ -599,8 +604,9 @@ class AssetCityGenerator:
                 else:
                     # Place regular buildings
                     # More buildings in denser areas (closer to center)
-                    min_buildings = 2 if normalized_dist < 0.5 else 1
-                    max_buildings = 4 if normalized_dist < 0.3 else 3
+                    # Increased minimums for denser city feel
+                    min_buildings = 3 if normalized_dist < 0.5 else 2
+                    max_buildings = 4  # Always try for max density
                     self._place_block_buildings(block_x, block_y, min_buildings, max_buildings)
 
     def _apply_building_tint(self, obj: bpy.types.Object) -> None:
@@ -723,13 +729,13 @@ class AssetCityGenerator:
             rotation_variance = self.rng.uniform(-0.05, 0.05)  # ~3 degree variance (was ~8.5)
             rotation = base_rotation + rotation_variance
 
-            # Scale to fit
+            # Scale to fit - INCREASED scale for larger buildings
             dims = self.library.get_dimensions(asset_path)
             max_dim = max(dims[0], dims[1])
-            scale = (half * 0.85) / max_dim if max_dim > 0 else 1.0
+            scale = (half * 0.95) / max_dim if max_dim > 0 else 1.0  # Increased from 0.85
 
-            # Add some random scale variation (less extreme)
-            scale *= self.rng.uniform(0.8, 1.0)
+            # Less random scale variation for more consistent block fill
+            scale *= self.rng.uniform(0.85, 1.0)  # Increased minimum from 0.8
 
             instance = self.library.create_instance(
                 asset_path,
@@ -948,14 +954,15 @@ class AssetCityGenerator:
     def _place_trees(self, grid_size: tuple[int, int], density: float) -> None:
         """Place trees along streets and in blocks, avoiding roads. Triple density for lush look."""
         cell_size = self.block_size + self.road_width
-        trees = self.categories["trees"]
+        trees = self.categories["trees"]  # Only temperate trees (no palms)
         bushes = self.categories["bushes"]
 
         if not trees:
             return
 
         # Define road zones to avoid - trees should NEVER be on roads
-        road_buffer = 0.6  # Minimum distance from road center
+        # Increased buffer to keep trees well away from road surface
+        road_buffer = 0.8  # Increased from 0.6 for safer margin
 
         def is_on_road(x: float, y: float) -> bool:
             """Check if position is on a road or too close to road surface."""
@@ -984,7 +991,7 @@ class AssetCityGenerator:
             return False
 
         # TRIPLED tree density - tighter spacing
-        tree_spacing = 0.7  # Reduced from 1.2 for more trees
+        tree_spacing = 0.5  # Reduced from 0.7 for even more trees
 
         for gx in range(grid_size[0]):
             for gy in range(grid_size[1]):
@@ -992,7 +999,8 @@ class AssetCityGenerator:
                 block_y = gy * cell_size + self.road_width / 2
 
                 # Place trees around the edges of blocks (near sidewalks but inside block)
-                edge_offset = 0.4  # Distance from sidewalk edge
+                # Increased offset to keep trees away from sidewalk edges
+                edge_offset = 0.6  # Increased from 0.4 to keep trees inside blocks
 
                 # Bottom edge trees - higher probability
                 x = block_x + edge_offset
@@ -1051,17 +1059,17 @@ class AssetCityGenerator:
                     x += tree_spacing * 1.3
 
                 # Add MORE clustered trees in block interior (park-like areas)
-                # Always add at least one cluster per block
-                num_clusters = self.rng.randint(1, 3) if self.rng.random() < density else 1
+                # Always add clusters per block for lush greenery
+                num_clusters = self.rng.randint(2, 4) if self.rng.random() < density else 2
                 for _ in range(num_clusters):
                     cluster_x = block_x + self.block_size / 2 + self.rng.uniform(-0.8, 0.8)
                     cluster_y = block_y + self.block_size / 2 + self.rng.uniform(-0.8, 0.8)
-                    num_cluster = self.rng.randint(3, 6)  # More trees per cluster
+                    num_cluster = self.rng.randint(4, 8)  # More trees per cluster
                     for _ in range(num_cluster):
                         tx = cluster_x + self.rng.uniform(-0.5, 0.5)
                         ty = cluster_y + self.rng.uniform(-0.5, 0.5)
                         if not is_on_road(tx, ty) and is_in_block(tx, ty):
-                            self._place_single_tree(trees, tx, ty, scale_factor=0.75)
+                            self._place_single_tree(trees, tx, ty, scale_factor=0.85)
 
         # Add MORE bushes within blocks
         for gx in range(grid_size[0]):
@@ -1143,8 +1151,8 @@ class AssetCityGenerator:
         asset_path = self.rng.choice(trees)
         dims = self.library.get_dimensions(asset_path)
         max_dim = max(dims[0], dims[1], dims[2])
-        # Increased scale variance for more natural look (was 0.4-0.6)
-        scale = self.rng.uniform(0.3, 0.7) * scale_factor / max_dim if max_dim > 0 else 0.5
+        # Increased scale for more visible trees (was 0.25-0.5)
+        scale = self.rng.uniform(0.4, 0.8) * scale_factor / max_dim if max_dim > 0 else 0.5
         rotation = self.rng.uniform(0, 2 * math.pi)
 
         instance = self.library.create_instance(
