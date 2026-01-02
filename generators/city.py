@@ -811,7 +811,9 @@ class AssetCityGenerator:
                     asset_path = self.rng.choice(all_cars)
 
                 # Direction based on lane (cars face direction of travel)
-                rotation = 0 if lane_offset > 0 else math.pi
+                # Cars on horizontal roads should face East (+X) or West (-X)
+                # Add pi/2 offset because car models face +Y by default
+                rotation = math.pi / 2 if lane_offset > 0 else -math.pi / 2
 
                 dims = self.library.get_dimensions(asset_path)
                 max_dim = max(dims[0], dims[1])
@@ -857,8 +859,10 @@ class AssetCityGenerator:
                 else:
                     asset_path = self.rng.choice(all_cars)
 
-                # Direction based on lane
-                rotation = math.pi / 2 if lane_offset > 0 else -math.pi / 2
+                # Direction based on lane (cars face direction of travel)
+                # Cars on vertical roads should face North (+Y) or South (-Y)
+                # Add pi/2 offset because car models face +Y by default
+                rotation = 0 if lane_offset > 0 else math.pi
 
                 dims = self.library.get_dimensions(asset_path)
                 max_dim = max(dims[0], dims[1])
@@ -889,21 +893,29 @@ class AssetCityGenerator:
                 num_parked = self.rng.randint(1, 3)
                 edges = [
                     # (x, y, rotation) - parked along block edges
-                    (block_x + self.rng.uniform(0.5, self.block_size - 0.5), block_y + 0.15, 0),
+                    # Bottom edge (facing East, parallel to road) - car models face +Y, so rotate pi/2
+                    (
+                        block_x + self.rng.uniform(0.5, self.block_size - 0.5),
+                        block_y + 0.15,
+                        math.pi / 2,
+                    ),
+                    # Top edge (facing West, parallel to road)
                     (
                         block_x + self.rng.uniform(0.5, self.block_size - 0.5),
                         block_y + self.block_size - 0.15,
-                        math.pi,
+                        -math.pi / 2,
                     ),
+                    # Left edge (facing North, parallel to road)
                     (
                         block_x + 0.15,
                         block_y + self.rng.uniform(0.5, self.block_size - 0.5),
-                        math.pi / 2,
+                        0,
                     ),
+                    # Right edge (facing South, parallel to road)
                     (
                         block_x + self.block_size - 0.15,
                         block_y + self.rng.uniform(0.5, self.block_size - 0.5),
-                        -math.pi / 2,
+                        math.pi,
                     ),
                 ]
                 self.rng.shuffle(edges)
