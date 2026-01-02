@@ -83,7 +83,12 @@ def render_city_previews(blend_file: str, output_dir: str):
     city_size = max(max_x - min_x, max_y - min_y)
 
     # Define camera positions (name, location, look_at, lens)
+    # Human eye height ~1.7m, car interior ~1.2m
+    eye_height = 1.7
+    car_height = 1.2
+
     views = [
+        # ============ OVERVIEW SHOTS ============
         # Overview - high angle corner view
         (
             "overview",
@@ -93,26 +98,107 @@ def render_city_previews(blend_file: str, output_dir: str):
         ),
         # Bird's eye - top down
         ("birds_eye", (center_x, center_y, city_size * 0.8), (center_x, center_y, 0), 50),
-        # Street level - low angle
+        # ============ HUMAN PERSPECTIVE SHOTS ============
+        # Pedestrian on sidewalk - looking down the street
         (
-            "street_level",
-            (center_x - city_size * 0.3, center_y - city_size * 0.4, 1.5),
-            (center_x + city_size * 0.2, center_y + city_size * 0.2, max_z * 0.3),
+            "pedestrian_street",
+            (center_x - city_size * 0.3, center_y, eye_height),
+            (center_x + city_size * 0.2, center_y, eye_height),
+            35,
+        ),
+        # Pedestrian at intersection - looking at downtown
+        (
+            "pedestrian_intersection",
+            (center_x - city_size * 0.15, center_y - city_size * 0.15, eye_height),
+            (center_x + city_size * 0.1, center_y + city_size * 0.1, max_z * 0.3),
             28,
         ),
-        # Downtown/CBD focus
+        # Sitting in park - looking up at buildings (low angle)
         (
-            "downtown",
-            (center_x + city_size * 0.3, center_y - city_size * 0.3, city_size * 0.25),
-            (center_x, center_y, max_z * 0.2),
-            50,
-        ),
-        # Wide panorama
-        (
-            "panorama",
-            (center_x, center_y - city_size * 0.8, city_size * 0.3),
-            (center_x, center_y, max_z * 0.15),
+            "park_bench",
+            (center_x + city_size * 0.1, center_y + city_size * 0.1, 0.8),  # Sitting height
+            (center_x, center_y, max_z * 0.5),
             24,
+        ),
+        # Laying in grass - looking at sky and buildings
+        (
+            "laying_in_park",
+            (center_x + city_size * 0.15, center_y + city_size * 0.15, 0.3),  # Near ground
+            (center_x - city_size * 0.1, center_y - city_size * 0.1, max_z * 0.8),
+            18,  # Wide angle for dramatic effect
+        ),
+        # ============ DRIVER/CAR VIEWS ============
+        # Driver POV - inside car looking forward
+        (
+            "driver_pov",
+            (center_x - city_size * 0.2, center_y, car_height),
+            (center_x + city_size * 0.3, center_y, car_height),
+            50,  # Narrower like windshield view
+        ),
+        # Driver looking left at intersection
+        (
+            "driver_left",
+            (center_x, center_y - city_size * 0.1, car_height),
+            (center_x - city_size * 0.2, center_y - city_size * 0.1, eye_height),
+            35,
+        ),
+        # Third person behind car
+        (
+            "third_person_car",
+            (center_x - city_size * 0.25, center_y - 0.8, 2.5),
+            (center_x + city_size * 0.15, center_y, 1.0),
+            40,
+        ),
+        # ============ BUILDING VIEWS ============
+        # Looking out window from mid-height building
+        (
+            "window_view_mid",
+            (center_x + city_size * 0.05, center_y + city_size * 0.05, max_z * 0.3),
+            (center_x - city_size * 0.3, center_y - city_size * 0.3, 0),
+            35,
+        ),
+        # Looking out from skyscraper (high floor)
+        (
+            "skyscraper_window",
+            (center_x, center_y, max_z * 0.7),
+            (center_x + city_size * 0.4, center_y + city_size * 0.2, 0),
+            28,
+        ),
+        # Rooftop looking down at street
+        (
+            "rooftop_down",
+            (center_x + city_size * 0.1, center_y, max_z * 0.5),
+            (center_x + city_size * 0.1, center_y - city_size * 0.15, 0),
+            35,
+        ),
+        # Rooftop panorama
+        (
+            "rooftop_panorama",
+            (center_x, center_y - city_size * 0.1, max_z * 0.6),
+            (center_x, center_y + city_size * 0.3, max_z * 0.2),
+            24,
+        ),
+        # ============ CINEMATIC SHOTS ============
+        # Low angle looking up at skyscrapers (dramatic)
+        (
+            "dramatic_lookup",
+            (center_x, center_y - city_size * 0.05, 0.5),
+            (center_x, center_y + city_size * 0.05, max_z),
+            18,  # Ultra wide for drama
+        ),
+        # Street corner atmosphere
+        (
+            "street_corner",
+            (center_x - city_size * 0.12, center_y - city_size * 0.12, eye_height),
+            (center_x + city_size * 0.05, center_y + city_size * 0.05, eye_height * 2),
+            35,
+        ),
+        # Walking between buildings
+        (
+            "alley_walk",
+            (center_x + city_size * 0.08, center_y - city_size * 0.2, eye_height),
+            (center_x + city_size * 0.08, center_y + city_size * 0.1, eye_height),
+            40,
         ),
     ]
 
