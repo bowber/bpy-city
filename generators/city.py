@@ -371,7 +371,7 @@ class AssetCityGenerator:
         sidewalk_mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.9
 
         cell_size = self.block_size + self.road_width
-        sidewalk_width = 0.15
+        sidewalk_width = 0.35  # Wider sidewalks for visibility
 
         # Create one large road surface covering all roads
         total_width = grid_size[0] * cell_size + self.road_width
@@ -416,6 +416,104 @@ class AssetCityGenerator:
                 intersection.data.materials.append(road_mat)
                 bpy.context.collection.objects.unlink(intersection)
                 self.collections["Roads"].objects.link(intersection)
+
+        # Add crosswalk markings at intersections
+        crosswalk_mat = bpy.data.materials.new("Crosswalk_Mat")
+        crosswalk_mat.use_nodes = True
+        crosswalk_mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (
+            0.95,
+            0.95,
+            0.92,
+            1,
+        )  # Off-white
+        crosswalk_mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.7
+
+        stripe_width = 0.1
+        stripe_length = self.road_width * 0.35
+        stripe_spacing = 0.18
+        num_stripes = 3  # Reduced from 5 for performance
+
+        for ix in range(grid_size[0] + 1):
+            for iy in range(grid_size[1] + 1):
+                int_x = ix * cell_size
+                int_y = iy * cell_size
+
+                # Crosswalks in 4 directions from intersection
+                crosswalk_positions = [
+                    # North crosswalk
+                    (int_x, int_y + self.road_width * 0.35, 0),
+                    # South crosswalk
+                    (int_x, int_y - self.road_width * 0.35, 0),
+                    # East crosswalk
+                    (int_x + self.road_width * 0.35, int_y, math.pi / 2),
+                    # West crosswalk
+                    (int_x - self.road_width * 0.35, int_y, math.pi / 2),
+                ]
+
+                for cx, cy, rot in crosswalk_positions:
+                    # Create stripes for each crosswalk
+                    for s in range(num_stripes):
+                        offset = (s - num_stripes // 2) * stripe_spacing
+                        bpy.ops.mesh.primitive_plane_add(size=1)
+                        stripe = bpy.context.active_object
+                        stripe.name = f"Crosswalk_{ix}_{iy}_{s}"
+                        stripe.scale = (stripe_width, stripe_length, 1)
+                        if rot == 0:
+                            stripe.location = (cx + offset, cy, 0.003)
+                        else:
+                            stripe.location = (cx, cy + offset, 0.003)
+                            stripe.rotation_euler = (0, 0, rot)
+                        stripe.data.materials.append(crosswalk_mat)
+                        bpy.context.collection.objects.unlink(stripe)
+                        self.collections["Roads"].objects.link(stripe)
+
+        # Add center lane markings on roads (sparse for performance)
+        # Only add a few key lane markers, not continuous dashing
+        lane_mark_mat = bpy.data.materials.new("LaneMark_Mat")
+        lane_mark_mat.use_nodes = True
+        lane_mark_mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (
+            0.9,
+            0.85,
+            0.2,
+            1,
+        )  # Yellow
+        lane_mark_mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.6
+
+        # Use longer continuous line segments instead of many small dashes
+        # Place one line segment per road section between intersections
+        for y in range(grid_size[1] + 1):
+            road_y = y * cell_size
+            for gx in range(grid_size[0]):
+                # One line segment per block section
+                segment_start = gx * cell_size + self.road_width * 0.6
+                segment_end = (gx + 1) * cell_size - self.road_width * 0.6
+                segment_length = segment_end - segment_start
+                if segment_length > 0.2:
+                    bpy.ops.mesh.primitive_plane_add(size=1)
+                    line = bpy.context.active_object
+                    line.name = f"LaneLine_H_{y}_{gx}"
+                    line.scale = (segment_length, 0.04, 1)
+                    line.location = ((segment_start + segment_end) / 2, road_y, 0.003)
+                    line.data.materials.append(lane_mark_mat)
+                    bpy.context.collection.objects.unlink(line)
+                    self.collections["Roads"].objects.link(line)
+
+        # Vertical road lane lines
+        for x in range(grid_size[0] + 1):
+            road_x = x * cell_size
+            for gy in range(grid_size[1]):
+                segment_start = gy * cell_size + self.road_width * 0.6
+                segment_end = (gy + 1) * cell_size - self.road_width * 0.6
+                segment_length = segment_end - segment_start
+                if segment_length > 0.2:
+                    bpy.ops.mesh.primitive_plane_add(size=1)
+                    line = bpy.context.active_object
+                    line.name = f"LaneLine_V_{x}_{gy}"
+                    line.scale = (0.04, segment_length, 1)
+                    line.location = (road_x, (segment_start + segment_end) / 2, 0.003)
+                    line.data.materials.append(lane_mark_mat)
+                    bpy.context.collection.objects.unlink(line)
+                    self.collections["Roads"].objects.link(line)
 
         # Add sidewalks around each block
         for gx in range(grid_size[0]):
@@ -505,6 +603,62 @@ class AssetCityGenerator:
                     max_buildings = 4 if normalized_dist < 0.3 else 3
                     self._place_block_buildings(block_x, block_y, min_buildings, max_buildings)
 
+    def _apply_building_tint(self, obj: bpy.types.Object) -> None:
+        """Apply a colorful random tint to a building for variety."""
+        # Extended color palette for buildings - MORE SATURATED colors
+        tint_colors = [
+            # Warm tones (more saturated)
+            (1.0, 0.85, 0.70),  # Warm cream/peach
+            (1.0, 0.78, 0.60),  # Salmon
+            (0.95, 0.82, 0.65),  # Sandy beige
+            (0.98, 0.75, 0.55),  # Terracotta
+            (0.90, 0.72, 0.55),  # Adobe tan
+            (1.0, 0.90, 0.70),  # Golden yellow
+            # Cool tones (more saturated)
+            (0.70, 0.85, 1.0),  # Sky blue
+            (0.75, 0.80, 0.95),  # Periwinkle
+            (0.65, 0.78, 0.90),  # Steel blue
+            (0.75, 0.90, 0.88),  # Seafoam
+            # Earth tones
+            (0.85, 0.75, 0.65),  # Warm brown
+            (0.80, 0.78, 0.70),  # Taupe
+            (0.88, 0.82, 0.72),  # Sandstone
+            # Accent colors
+            (0.90, 0.80, 0.88),  # Lavender
+            (0.78, 0.88, 0.75),  # Sage green
+            (0.95, 0.75, 0.70),  # Dusty rose/coral
+        ]
+
+        tint = self.rng.choice(tint_colors)
+
+        # Apply tint to all materials on the object with STRONG effect
+        def apply_to_obj(o):
+            if hasattr(o, "data") and hasattr(o.data, "materials"):
+                for mat in o.data.materials:
+                    if mat and mat.use_nodes:
+                        for node in mat.node_tree.nodes:
+                            if node.type == "BSDF_PRINCIPLED":
+                                base_color = node.inputs.get("Base Color")
+                                if base_color:
+                                    current = list(base_color.default_value)
+                                    # Strong blend (70%) for visible color variety
+                                    blend = 0.70
+                                    current[0] = min(
+                                        1.0, current[0] * (1 - blend) + tint[0] * blend
+                                    )
+                                    current[1] = min(
+                                        1.0, current[1] * (1 - blend) + tint[1] * blend
+                                    )
+                                    current[2] = min(
+                                        1.0, current[2] * (1 - blend) + tint[2] * blend
+                                    )
+                                    base_color.default_value = tuple(current)
+
+        apply_to_obj(obj)
+        # Also apply to children
+        for child in obj.children:
+            apply_to_obj(child)
+
     def _place_skyscraper(self, x: float, y: float) -> None:
         """Place a skyscraper at position."""
         if not self.categories["skyscrapers"]:
@@ -527,6 +681,9 @@ class AssetCityGenerator:
             scale=scale,
         )
 
+        # Apply random color tint to skyscraper for variety
+        self._apply_building_tint(instance)
+
         # Move to collection
         bpy.context.collection.objects.unlink(instance)
         self.collections["Skyscrapers"].objects.link(instance)
@@ -536,7 +693,7 @@ class AssetCityGenerator:
     def _place_block_buildings(
         self, block_x: float, block_y: float, min_buildings: int = 2, max_buildings: int = 4
     ) -> None:
-        """Place buildings in a block with guaranteed minimum."""
+        """Place buildings in a block with guaranteed minimum and slight rotation variance."""
         # Choose building assets
         available = self.categories["buildings"] + self.categories["low_detail"]
         if not available:
@@ -560,8 +717,11 @@ class AssetCityGenerator:
             asset_path = self.rng.choice(available)
             px, py = positions[i]
 
-            # Random rotation
-            rotation = self.rng.choice([0, math.pi / 2, math.pi, -math.pi / 2])
+            # Random rotation with slight variance (90° increments + small random offset)
+            base_rotation = self.rng.choice([0, math.pi / 2, math.pi, -math.pi / 2])
+            # Reduced variance to keep buildings more aligned with streets
+            rotation_variance = self.rng.uniform(-0.05, 0.05)  # ~3 degree variance (was ~8.5)
+            rotation = base_rotation + rotation_variance
 
             # Scale to fit
             dims = self.library.get_dimensions(asset_path)
@@ -578,6 +738,9 @@ class AssetCityGenerator:
                 scale=scale,
             )
 
+            # Apply random color tint to building for variety
+            self._apply_building_tint(instance)
+
             # Move to collection
             bpy.context.collection.objects.unlink(instance)
             self.collections["Buildings"].objects.link(instance)
@@ -585,7 +748,7 @@ class AssetCityGenerator:
             self.stats["buildings"] += 1
 
     def _place_cars(self, grid_size: tuple[int, int], density: float) -> None:
-        """Place cars on roads, avoiding intersections."""
+        """Place cars strictly on road lanes, avoiding intersections and overlapping."""
         cell_size = self.block_size + self.road_width
         all_cars = self.categories["cars"] + self.categories["trucks"]
 
@@ -598,22 +761,47 @@ class AssetCityGenerator:
             for iy in range(grid_size[1] + 1):
                 intersections.add((ix * cell_size, iy * cell_size))
 
-        def is_near_intersection(x: float, y: float, margin: float = 0.6) -> bool:
+        def is_near_intersection(x: float, y: float, margin: float = 0.8) -> bool:
             for ix, iy in intersections:
                 if abs(x - ix) < margin and abs(y - iy) < margin:
                     return True
             return False
 
+        # Track placed car positions to avoid overlapping
+        placed_cars: list[tuple[float, float]] = []
+        min_car_spacing = 0.8  # Minimum distance between cars
+
+        def is_too_close_to_other_cars(x: float, y: float) -> bool:
+            for px, py in placed_cars:
+                if abs(x - px) < min_car_spacing and abs(y - py) < min_car_spacing:
+                    return True
+            return False
+
+        # Lane offsets - cars must be strictly within road width
+        lane_offset_options = [-0.2, 0.2]  # Closer to center line
+
         # Place cars on horizontal roads
         for y in range(grid_size[1] + 1):
             road_y = y * cell_size
-            num_cars = int(grid_size[0] * density * 8)  # Increased from 1.5 to 8
+            num_cars = int(grid_size[0] * density * 10)  # Increased density
 
             for _ in range(num_cars):
-                x = self.rng.uniform(1.0, grid_size[0] * cell_size - 1.0)
+                # Place car between intersections
+                gx = self.rng.randint(0, grid_size[0] - 1)
+                segment_start = gx * cell_size + self.road_width * 0.8
+                segment_end = (gx + 1) * cell_size - self.road_width * 0.8
 
-                # Skip if near intersection
-                if is_near_intersection(x, road_y):
+                if segment_end <= segment_start:
+                    continue
+
+                car_x = self.rng.uniform(segment_start, segment_end)
+                lane_offset = self.rng.choice(lane_offset_options)
+                car_y = road_y + lane_offset
+
+                # Skip if near intersection or too close to other cars
+                if is_near_intersection(car_x, road_y):
+                    continue
+                if is_too_close_to_other_cars(car_x, car_y):
                     continue
 
                 # Choose car type
@@ -622,21 +810,21 @@ class AssetCityGenerator:
                 else:
                     asset_path = self.rng.choice(all_cars)
 
-                # Direction based on lane
-                lane_offset = self.rng.choice([-0.25, 0.25])
+                # Direction based on lane (cars face direction of travel)
                 rotation = 0 if lane_offset > 0 else math.pi
 
                 dims = self.library.get_dimensions(asset_path)
                 max_dim = max(dims[0], dims[1])
-                scale = 0.5 / max_dim if max_dim > 0 else 0.5  # Increased from 0.35
+                scale = 0.45 / max_dim if max_dim > 0 else 0.45
 
                 instance = self.library.create_instance(
                     asset_path,
-                    location=(x, road_y + lane_offset, 0.01),
+                    location=(car_x, car_y, 0.01),
                     rotation=rotation,
                     scale=scale,
                 )
 
+                placed_cars.append((car_x, car_y))
                 bpy.context.collection.objects.unlink(instance)
                 self.collections["Cars"].objects.link(instance)
                 self.stats["cars"] += 1
@@ -644,12 +832,24 @@ class AssetCityGenerator:
         # Place cars on vertical roads
         for x in range(grid_size[0] + 1):
             road_x = x * cell_size
-            num_cars = int(grid_size[1] * density * 8)  # Increased from 1.5 to 8
+            num_cars = int(grid_size[1] * density * 10)  # Increased density
 
             for _ in range(num_cars):
-                y = self.rng.uniform(1.0, grid_size[1] * cell_size - 1.0)
+                # Place car between intersections
+                gy = self.rng.randint(0, grid_size[1] - 1)
+                segment_start = gy * cell_size + self.road_width * 0.8
+                segment_end = (gy + 1) * cell_size - self.road_width * 0.8
 
-                if is_near_intersection(road_x, y):
+                if segment_end <= segment_start:
+                    continue
+
+                car_y = self.rng.uniform(segment_start, segment_end)
+                lane_offset = self.rng.choice(lane_offset_options)
+                car_x = road_x + lane_offset
+
+                if is_near_intersection(road_x, car_y):
+                    continue
+                if is_too_close_to_other_cars(car_x, car_y):
                     continue
 
                 if self.categories["cars"] and self.rng.random() < 0.85:
@@ -657,26 +857,84 @@ class AssetCityGenerator:
                 else:
                     asset_path = self.rng.choice(all_cars)
 
-                lane_offset = self.rng.choice([-0.25, 0.25])
+                # Direction based on lane
                 rotation = math.pi / 2 if lane_offset > 0 else -math.pi / 2
 
                 dims = self.library.get_dimensions(asset_path)
                 max_dim = max(dims[0], dims[1])
-                scale = 0.5 / max_dim if max_dim > 0 else 0.5  # Increased from 0.35
+                scale = 0.45 / max_dim if max_dim > 0 else 0.45
 
                 instance = self.library.create_instance(
                     asset_path,
-                    location=(road_x + lane_offset, y, 0.01),
+                    location=(car_x, car_y, 0.01),
                     rotation=rotation,
                     scale=scale,
                 )
 
+                placed_cars.append((car_x, car_y))
                 bpy.context.collection.objects.unlink(instance)
                 self.collections["Cars"].objects.link(instance)
                 self.stats["cars"] += 1
 
+        # Add parked cars along block edges (near sidewalks)
+        for gx in range(grid_size[0]):
+            for gy in range(grid_size[1]):
+                if self.rng.random() > 0.6:  # 60% of blocks have parked cars
+                    continue
+
+                block_x = gx * cell_size + self.road_width / 2
+                block_y = gy * cell_size + self.road_width / 2
+
+                # Add 1-3 parked cars per block
+                num_parked = self.rng.randint(1, 3)
+                edges = [
+                    # (x, y, rotation) - parked along block edges
+                    (block_x + self.rng.uniform(0.5, self.block_size - 0.5), block_y + 0.15, 0),
+                    (
+                        block_x + self.rng.uniform(0.5, self.block_size - 0.5),
+                        block_y + self.block_size - 0.15,
+                        math.pi,
+                    ),
+                    (
+                        block_x + 0.15,
+                        block_y + self.rng.uniform(0.5, self.block_size - 0.5),
+                        math.pi / 2,
+                    ),
+                    (
+                        block_x + self.block_size - 0.15,
+                        block_y + self.rng.uniform(0.5, self.block_size - 0.5),
+                        -math.pi / 2,
+                    ),
+                ]
+                self.rng.shuffle(edges)
+
+                for i in range(min(num_parked, len(edges))):
+                    px, py, rot = edges[i]
+
+                    if is_too_close_to_other_cars(px, py):
+                        continue
+
+                    asset_path = self.rng.choice(
+                        self.categories["cars"] if self.categories["cars"] else all_cars
+                    )
+                    dims = self.library.get_dimensions(asset_path)
+                    max_dim = max(dims[0], dims[1])
+                    scale = 0.4 / max_dim if max_dim > 0 else 0.4
+
+                    instance = self.library.create_instance(
+                        asset_path,
+                        location=(px, py, 0.01),
+                        rotation=rot,
+                        scale=scale,
+                    )
+
+                    placed_cars.append((px, py))
+                    bpy.context.collection.objects.unlink(instance)
+                    self.collections["Cars"].objects.link(instance)
+                    self.stats["cars"] += 1
+
     def _place_trees(self, grid_size: tuple[int, int], density: float) -> None:
-        """Place trees along streets and in blocks."""
+        """Place trees along streets and in blocks, avoiding roads. Triple density for lush look."""
         cell_size = self.block_size + self.road_width
         trees = self.categories["trees"]
         bushes = self.categories["bushes"]
@@ -684,89 +942,134 @@ class AssetCityGenerator:
         if not trees:
             return
 
-        # Place street trees along roads (between sidewalk and road)
-        tree_spacing = 0.8  # Distance between street trees (closer together)
+        # Define road zones to avoid - trees should NEVER be on roads
+        road_buffer = 0.6  # Minimum distance from road center
 
-        # Trees along horizontal roads
-        for y in range(grid_size[1] + 1):
-            road_y = y * cell_size
-            # Trees on both sides of the road
-            for side in [-1, 1]:
-                tree_y = road_y + side * (self.road_width / 2 + 0.4)  # Offset trees from sidewalk
-                x = tree_spacing / 2
-                while x < grid_size[0] * cell_size:
-                    # Skip intersections
-                    in_intersection = any(
-                        abs(x - ix * cell_size) < self.road_width for ix in range(grid_size[0] + 1)
-                    )
-                    if not in_intersection and self.rng.random() < density:
-                        asset_path = self.rng.choice(trees)
-                        dims = self.library.get_dimensions(asset_path)
-                        max_dim = max(dims[0], dims[1], dims[2])
-                        scale = self.rng.uniform(0.8, 1.2) / max_dim if max_dim > 0 else 1.0
-                        rotation = self.rng.uniform(0, 2 * math.pi)
+        def is_on_road(x: float, y: float) -> bool:
+            """Check if position is on a road or too close to road surface."""
+            # Check horizontal roads
+            for ry in range(grid_size[1] + 1):
+                road_y = ry * cell_size
+                if abs(y - road_y) < road_buffer:
+                    return True
+            # Check vertical roads
+            for rx in range(grid_size[0] + 1):
+                road_x = rx * cell_size
+                if abs(x - road_x) < road_buffer:
+                    return True
+            return False
 
-                        instance = self.library.create_instance(
-                            asset_path,
-                            location=(x, tree_y, 0),
-                            rotation=rotation,
-                            scale=scale,
-                        )
-                        bpy.context.collection.objects.unlink(instance)
-                        self.collections["Trees"].objects.link(instance)
-                        self.stats["trees"] += 1
+        def is_in_block(x: float, y: float) -> bool:
+            """Check if position is inside a city block (green area)."""
+            for gx in range(grid_size[0]):
+                for gy in range(grid_size[1]):
+                    block_min_x = gx * cell_size + self.road_width / 2 + 0.2
+                    block_max_x = (gx + 1) * cell_size - self.road_width / 2 - 0.2
+                    block_min_y = gy * cell_size + self.road_width / 2 + 0.2
+                    block_max_y = (gy + 1) * cell_size - self.road_width / 2 - 0.2
+                    if block_min_x <= x <= block_max_x and block_min_y <= y <= block_max_y:
+                        return True
+            return False
 
-                    x += tree_spacing + self.rng.uniform(-0.2, 0.2)
+        # TRIPLED tree density - tighter spacing
+        tree_spacing = 0.7  # Reduced from 1.2 for more trees
 
-        # Trees along vertical roads
-        for x in range(grid_size[0] + 1):
-            road_x = x * cell_size
-            for side in [-1, 1]:
-                tree_x = road_x + side * (self.road_width / 2 + 0.4)  # Offset trees from sidewalk
-                y = tree_spacing / 2
-                while y < grid_size[1] * cell_size:
-                    in_intersection = any(
-                        abs(y - iy * cell_size) < self.road_width for iy in range(grid_size[1] + 1)
-                    )
-                    if not in_intersection and self.rng.random() < density:
-                        asset_path = self.rng.choice(trees)
-                        dims = self.library.get_dimensions(asset_path)
-                        max_dim = max(dims[0], dims[1], dims[2])
-                        scale = self.rng.uniform(0.8, 1.2) / max_dim if max_dim > 0 else 1.0
-                        rotation = self.rng.uniform(0, 2 * math.pi)
-
-                        instance = self.library.create_instance(
-                            asset_path,
-                            location=(tree_x, y, 0),
-                            rotation=rotation,
-                            scale=scale,
-                        )
-                        bpy.context.collection.objects.unlink(instance)
-                        self.collections["Trees"].objects.link(instance)
-                        self.stats["trees"] += 1
-
-                    y += tree_spacing + self.rng.uniform(-0.2, 0.2)
-
-        # Also add some bushes/greenery within blocks
         for gx in range(grid_size[0]):
             for gy in range(grid_size[1]):
-                if self.rng.random() > density * 0.5:
-                    continue
-
                 block_x = gx * cell_size + self.road_width / 2
                 block_y = gy * cell_size + self.road_width / 2
 
-                # Add 2-4 bushes (was 1-2)
+                # Place trees around the edges of blocks (near sidewalks but inside block)
+                edge_offset = 0.4  # Distance from sidewalk edge
+
+                # Bottom edge trees - higher probability
+                x = block_x + edge_offset
+                while x < block_x + self.block_size - edge_offset:
+                    if self.rng.random() < density * 0.9:  # Increased from 0.7
+                        tree_x = x + self.rng.uniform(-0.08, 0.08)
+                        tree_y = block_y + edge_offset
+                        if not is_on_road(tree_x, tree_y):
+                            self._place_single_tree(trees, tree_x, tree_y)
+                    x += tree_spacing
+
+                # Top edge trees
+                x = block_x + edge_offset
+                while x < block_x + self.block_size - edge_offset:
+                    if self.rng.random() < density * 0.9:
+                        tree_x = x + self.rng.uniform(-0.08, 0.08)
+                        tree_y = block_y + self.block_size - edge_offset
+                        if not is_on_road(tree_x, tree_y):
+                            self._place_single_tree(trees, tree_x, tree_y)
+                    x += tree_spacing
+
+                # Left edge trees
+                y = block_y + edge_offset + tree_spacing
+                while y < block_y + self.block_size - edge_offset - tree_spacing:
+                    if self.rng.random() < density * 0.9:
+                        tree_x = block_x + edge_offset
+                        tree_y = y + self.rng.uniform(-0.08, 0.08)
+                        if not is_on_road(tree_x, tree_y):
+                            self._place_single_tree(trees, tree_x, tree_y)
+                    y += tree_spacing
+
+                # Right edge trees
+                y = block_y + edge_offset + tree_spacing
+                while y < block_y + self.block_size - edge_offset - tree_spacing:
+                    if self.rng.random() < density * 0.9:
+                        tree_x = block_x + self.block_size - edge_offset
+                        tree_y = y + self.rng.uniform(-0.08, 0.08)
+                        if not is_on_road(tree_x, tree_y):
+                            self._place_single_tree(trees, tree_x, tree_y)
+                    y += tree_spacing
+
+                # SECOND ROW of trees slightly inward for denser coverage
+                inner_offset = 0.9
+                x = block_x + inner_offset
+                while x < block_x + self.block_size - inner_offset:
+                    if self.rng.random() < density * 0.6:
+                        tree_x = x + self.rng.uniform(-0.1, 0.1)
+                        tree_y = block_y + inner_offset
+                        if not is_on_road(tree_x, tree_y) and is_in_block(tree_x, tree_y):
+                            self._place_single_tree(trees, tree_x, tree_y, scale_factor=0.85)
+                    if self.rng.random() < density * 0.6:
+                        tree_x = x + self.rng.uniform(-0.1, 0.1)
+                        tree_y = block_y + self.block_size - inner_offset
+                        if not is_on_road(tree_x, tree_y) and is_in_block(tree_x, tree_y):
+                            self._place_single_tree(trees, tree_x, tree_y, scale_factor=0.85)
+                    x += tree_spacing * 1.3
+
+                # Add MORE clustered trees in block interior (park-like areas)
+                # Always add at least one cluster per block
+                num_clusters = self.rng.randint(1, 3) if self.rng.random() < density else 1
+                for _ in range(num_clusters):
+                    cluster_x = block_x + self.block_size / 2 + self.rng.uniform(-0.8, 0.8)
+                    cluster_y = block_y + self.block_size / 2 + self.rng.uniform(-0.8, 0.8)
+                    num_cluster = self.rng.randint(3, 6)  # More trees per cluster
+                    for _ in range(num_cluster):
+                        tx = cluster_x + self.rng.uniform(-0.5, 0.5)
+                        ty = cluster_y + self.rng.uniform(-0.5, 0.5)
+                        if not is_on_road(tx, ty) and is_in_block(tx, ty):
+                            self._place_single_tree(trees, tx, ty, scale_factor=0.75)
+
+        # Add MORE bushes within blocks
+        for gx in range(grid_size[0]):
+            for gy in range(grid_size[1]):
+                block_x = gx * cell_size + self.road_width / 2
+                block_y = gy * cell_size + self.road_width / 2
+
                 if bushes:
-                    num_bushes = self.rng.randint(2, 4)
+                    num_bushes = self.rng.randint(4, 8)  # Increased from 2-4
                     for _ in range(num_bushes):
                         asset_path = self.rng.choice(bushes)
-                        bx = block_x + self.rng.uniform(0.3, self.block_size - 0.3)
-                        by = block_y + self.rng.uniform(0.3, self.block_size - 0.3)
+                        bx = block_x + self.rng.uniform(0.5, self.block_size - 0.5)
+                        by = block_y + self.rng.uniform(0.5, self.block_size - 0.5)
+
+                        if is_on_road(bx, by):
+                            continue
 
                         dims = self.library.get_dimensions(asset_path)
                         max_dim = max(dims[0], dims[1])
-                        scale = 0.6 / max_dim if max_dim > 0 else 0.6  # Increased from 0.25
+                        scale = 0.5 / max_dim if max_dim > 0 else 0.5
 
                         instance = self.library.create_instance(
                             asset_path,
@@ -774,45 +1077,107 @@ class AssetCityGenerator:
                             rotation=self.rng.uniform(0, 2 * math.pi),
                             scale=scale,
                         )
+                        # Apply natural green tint to bush
+                        self._apply_foliage_tint(instance)
                         bpy.context.collection.objects.unlink(instance)
                         self.collections["Trees"].objects.link(instance)
 
+    def _apply_foliage_tint(self, obj: bpy.types.Object) -> None:
+        """Apply natural green/autumn tints to tree and bush foliage - STRONG override."""
+        # Natural foliage color palette - greens and autumn colors
+        foliage_tints = [
+            (0.25, 0.45, 0.18),  # Forest green (darker)
+            (0.30, 0.50, 0.20),  # Grass green
+            (0.22, 0.40, 0.15),  # Dark green
+            (0.35, 0.55, 0.25),  # Light green
+            (0.40, 0.48, 0.22),  # Yellow-green
+            (0.45, 0.42, 0.20),  # Olive green
+            (0.55, 0.42, 0.20),  # Autumn gold (rare)
+            (0.60, 0.35, 0.18),  # Autumn orange (rare)
+            (0.50, 0.30, 0.20),  # Autumn red-brown (rare)
+        ]
+
+        # Weighted selection - mostly greens, some autumn
+        weights = [0.18, 0.20, 0.15, 0.18, 0.12, 0.10, 0.03, 0.02, 0.02]
+        tint = self.rng.choices(foliage_tints, weights=weights, k=1)[0]
+
+        def apply_to_obj(o):
+            if hasattr(o, "data") and hasattr(o.data, "materials"):
+                for mat in o.data.materials:
+                    if mat and mat.use_nodes:
+                        for node in mat.node_tree.nodes:
+                            if node.type == "BSDF_PRINCIPLED":
+                                base_color = node.inputs.get("Base Color")
+                                if base_color:
+                                    current = list(base_color.default_value)
+                                    # Check if this looks like foliage (green/cyan component)
+                                    # If G or B is the dominant color, it's likely foliage
+                                    if current[1] > current[0] or current[2] > current[0]:
+                                        # STRONG replacement - 95% tint for foliage
+                                        blend = 0.95
+                                        current[0] = current[0] * (1 - blend) + tint[0] * blend
+                                        current[1] = current[1] * (1 - blend) + tint[1] * blend
+                                        current[2] = current[2] * (1 - blend) + tint[2] * blend
+                                        base_color.default_value = tuple(current)
+
+        apply_to_obj(obj)
+        for child in obj.children:
+            apply_to_obj(child)
+
+    def _place_single_tree(
+        self, trees: list, x: float, y: float, scale_factor: float = 1.0
+    ) -> None:
+        """Place a single tree at the given position with natural color tint."""
+        asset_path = self.rng.choice(trees)
+        dims = self.library.get_dimensions(asset_path)
+        max_dim = max(dims[0], dims[1], dims[2])
+        # Increased scale variance for more natural look (was 0.4-0.6)
+        scale = self.rng.uniform(0.3, 0.7) * scale_factor / max_dim if max_dim > 0 else 0.5
+        rotation = self.rng.uniform(0, 2 * math.pi)
+
+        instance = self.library.create_instance(
+            asset_path,
+            location=(x, y, 0),
+            rotation=rotation,
+            scale=scale,
+        )
+
+        # Apply natural green/autumn tint to foliage
+        self._apply_foliage_tint(instance)
+
+        bpy.context.collection.objects.unlink(instance)
+        self.collections["Trees"].objects.link(instance)
+        self.stats["trees"] += 1
+
     def _place_traffic_lights(self, grid_size: tuple[int, int]) -> None:
-        """Place traffic lights at intersections."""
+        """Place traffic lights at ALL intersections with 4 corners each."""
         cell_size = self.block_size + self.road_width
         lights = self.categories["traffic_lights"]
 
         if not lights:
             return
 
-        # Place at every intersection (was every other)
+        # Place at EVERY intersection including edges
         for x in range(grid_size[0] + 1):
             for y in range(grid_size[1] + 1):
-                # Skip corners
-                if (x == 0 or x == grid_size[0]) and (y == 0 or y == grid_size[1]):
-                    continue
-
                 intersection_x = x * cell_size
                 intersection_y = y * cell_size
 
-                # Place one traffic light per intersection corner (randomly pick 1-2 corners)
+                # Place traffic light at all 4 corners of each intersection
                 corners = [
-                    (intersection_x - 0.4, intersection_y - 0.4, 0),
-                    (intersection_x + 0.4, intersection_y - 0.4, math.pi / 2),
-                    (intersection_x + 0.4, intersection_y + 0.4, math.pi),
-                    (intersection_x - 0.4, intersection_y + 0.4, -math.pi / 2),
+                    (intersection_x - 0.45, intersection_y - 0.45, 0),
+                    (intersection_x + 0.45, intersection_y - 0.45, math.pi / 2),
+                    (intersection_x + 0.45, intersection_y + 0.45, math.pi),
+                    (intersection_x - 0.45, intersection_y + 0.45, -math.pi / 2),
                 ]
 
-                num_lights = self.rng.randint(2, 4)  # Increased from 1-2
-                self.rng.shuffle(corners)
-
-                for i in range(num_lights):
+                # Always place 4 traffic lights (one per corner)
+                for cx, cy, rot in corners:
                     asset_path = self.rng.choice(lights)
-                    cx, cy, rot = corners[i]
 
                     dims = self.library.get_dimensions(asset_path)
                     max_dim = max(dims[0], dims[1])
-                    scale = 0.35 / max_dim if max_dim > 0 else 0.35  # Reduced from 0.5
+                    scale = 0.4 / max_dim if max_dim > 0 else 0.4
 
                     instance = self.library.create_instance(
                         asset_path,
@@ -826,7 +1191,7 @@ class AssetCityGenerator:
                     self.stats["traffic_lights"] += 1
 
     def _place_street_furniture(self, grid_size: tuple[int, int]) -> None:
-        """Place benches, trash cans, and potted plants."""
+        """Place benches, trash cans, and potted plants ON SIDEWALKS. Target 150+ items."""
         cell_size = self.block_size + self.road_width
         benches = self.categories["benches"]
         furniture = self.categories["street_furniture"]
@@ -835,39 +1200,79 @@ class AssetCityGenerator:
         if not all_furniture:
             return
 
-        # Place furniture along some blocks
+        # Sidewalk offset - furniture placed ON the sidewalk, not grass
+        sidewalk_offset = 0.18  # Close to edge but on sidewalk
+
+        # Place furniture along ALL blocks
         for gx in range(grid_size[0]):
             for gy in range(grid_size[1]):
-                # Only place furniture on ~60% of blocks (was 30%)
-                if self.rng.random() > 0.6:
-                    continue
-
                 block_x = gx * cell_size + self.road_width / 2
                 block_y = gy * cell_size + self.road_width / 2
 
-                # Place 2-4 items near block edges (was 1-2)
-                num_items = self.rng.randint(2, 4)
+                # Place 8-10 items per block on sidewalks (increased from 4-6)
+                num_items = self.rng.randint(8, 10)
 
+                # More positions for denser furniture coverage
                 positions = [
-                    (block_x + 0.2, block_y + self.block_size / 2, 0),  # Left edge, facing street
+                    # Left sidewalk - 4 positions
+                    (block_x + sidewalk_offset, block_y + self.block_size * 0.15, math.pi / 2),
+                    (block_x + sidewalk_offset, block_y + self.block_size * 0.38, math.pi / 2),
+                    (block_x + sidewalk_offset, block_y + self.block_size * 0.62, math.pi / 2),
+                    (block_x + sidewalk_offset, block_y + self.block_size * 0.85, math.pi / 2),
+                    # Right sidewalk - 4 positions
                     (
-                        block_x + self.block_size - 0.2,
-                        block_y + self.block_size / 2,
+                        block_x + self.block_size - sidewalk_offset,
+                        block_y + self.block_size * 0.15,
+                        -math.pi / 2,
+                    ),
+                    (
+                        block_x + self.block_size - sidewalk_offset,
+                        block_y + self.block_size * 0.38,
+                        -math.pi / 2,
+                    ),
+                    (
+                        block_x + self.block_size - sidewalk_offset,
+                        block_y + self.block_size * 0.62,
+                        -math.pi / 2,
+                    ),
+                    (
+                        block_x + self.block_size - sidewalk_offset,
+                        block_y + self.block_size * 0.85,
+                        -math.pi / 2,
+                    ),
+                    # Bottom sidewalk - 4 positions
+                    (block_x + self.block_size * 0.15, block_y + sidewalk_offset, 0),
+                    (block_x + self.block_size * 0.38, block_y + sidewalk_offset, 0),
+                    (block_x + self.block_size * 0.62, block_y + sidewalk_offset, 0),
+                    (block_x + self.block_size * 0.85, block_y + sidewalk_offset, 0),
+                    # Top sidewalk - 4 positions
+                    (
+                        block_x + self.block_size * 0.15,
+                        block_y + self.block_size - sidewalk_offset,
                         math.pi,
-                    ),  # Right edge
-                    (block_x + self.block_size / 2, block_y + 0.2, -math.pi / 2),  # Bottom edge
+                    ),
                     (
-                        block_x + self.block_size / 2,
-                        block_y + self.block_size - 0.2,
-                        math.pi / 2,
-                    ),  # Top edge
+                        block_x + self.block_size * 0.38,
+                        block_y + self.block_size - sidewalk_offset,
+                        math.pi,
+                    ),
+                    (
+                        block_x + self.block_size * 0.62,
+                        block_y + self.block_size - sidewalk_offset,
+                        math.pi,
+                    ),
+                    (
+                        block_x + self.block_size * 0.85,
+                        block_y + self.block_size - sidewalk_offset,
+                        math.pi,
+                    ),
                 ]
 
                 self.rng.shuffle(positions)
 
-                for i in range(num_items):
-                    # Prefer benches over other furniture
-                    if benches and self.rng.random() < 0.6:
+                for i in range(min(num_items, len(positions))):
+                    # Mix of benches and other furniture
+                    if benches and self.rng.random() < 0.4:
                         asset_path = self.rng.choice(benches)
                     else:
                         asset_path = self.rng.choice(all_furniture)
@@ -880,7 +1285,7 @@ class AssetCityGenerator:
 
                     instance = self.library.create_instance(
                         asset_path,
-                        location=(fx, fy, 0),
+                        location=(fx, fy, 0.003),  # Slightly above sidewalk
                         rotation=rot,
                         scale=scale,
                     )
