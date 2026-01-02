@@ -13,13 +13,11 @@ def setup_render_settings(resolution: tuple[int, int] = (800, 600)):
     """Configure render settings for preview images."""
     scene = bpy.context.scene
 
-    # Use Cycles for better quality (but faster settings)
-    scene.render.engine = "CYCLES"
-    scene.cycles.device = "CPU"
-    scene.cycles.samples = 64  # Lower samples for faster preview
-    scene.cycles.use_denoising = True
+    # Use EEVEE for instant rendering
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.eevee.taa_render_samples = 16  # Minimal samples
 
-    # Resolution
+    # Lower resolution for speed
     scene.render.resolution_x = resolution[0]
     scene.render.resolution_y = resolution[1]
     scene.render.resolution_percentage = 100
@@ -59,7 +57,7 @@ def render_city_previews(blend_file: str, output_dir: str):
     # Load the blend file
     bpy.ops.wm.open_mainfile(filepath=blend_file)
 
-    # Setup render settings (HD size)
+    # Setup render settings (lower res for quick previews)
     setup_render_settings((640, 480))
 
     # Find city bounds
