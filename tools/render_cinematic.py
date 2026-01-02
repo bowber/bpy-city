@@ -199,6 +199,10 @@ def create_cinematic_camera(name: str = "CinematicCamera") -> bpy.types.Object:
     return camera
 
 
+# Track previous rotation to avoid 360° spins
+_prev_rot_z = None
+
+
 def add_camera_keyframe(
     camera: bpy.types.Object,
     frame: int,
@@ -207,6 +211,8 @@ def add_camera_keyframe(
     lens: float = None,
 ):
     """Add a keyframe for camera position and rotation."""
+    global _prev_rot_z
+
     bpy.context.scene.frame_set(frame)
 
     camera.location = location
@@ -221,6 +227,16 @@ def add_camera_keyframe(
     rot_z = math.atan2(direction[1], direction[0]) - math.pi / 2
     dist_xy = math.sqrt(direction[0] ** 2 + direction[1] ** 2)
     rot_x = math.atan2(dist_xy, -direction[2])
+
+    # Prevent 360° spins by keeping rot_z continuous with previous keyframe
+    if _prev_rot_z is not None:
+        # Adjust rot_z to be within π of previous rotation
+        while rot_z - _prev_rot_z > math.pi:
+            rot_z -= 2 * math.pi
+        while rot_z - _prev_rot_z < -math.pi:
+            rot_z += 2 * math.pi
+
+    _prev_rot_z = rot_z
 
     camera.rotation_euler = (rot_x, 0, rot_z)
 
@@ -279,6 +295,8 @@ def create_city_intro_animation(
     3. Second full orbit - low altitude (28-52s) - 360° closer to buildings
     4. Final rise and panorama (52-60s) - Pull back for finale
     """
+    global _prev_rot_z
+    _prev_rot_z = None  # Reset rotation tracker for new animation
     cx = bounds["center_x"]
     cy = bounds["center_y"]
     size = bounds["size"]
