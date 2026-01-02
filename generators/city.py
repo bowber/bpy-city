@@ -401,6 +401,22 @@ class AssetCityGenerator:
             bpy.context.collection.objects.unlink(road)
             self.collections["Roads"].objects.link(road)
 
+        # Add intersection tiles to prevent z-fighting
+        for ix in range(grid_size[0] + 1):
+            for iy in range(grid_size[1] + 1):
+                bpy.ops.mesh.primitive_plane_add(size=1)
+                intersection = bpy.context.active_object
+                intersection.name = f"Intersection_{ix}_{iy}"
+                intersection.scale = (self.road_width * 1.1, self.road_width * 1.1, 1)
+                intersection.location = (
+                    ix * cell_size,
+                    iy * cell_size,
+                    0.002,
+                )  # Slightly above roads
+                intersection.data.materials.append(road_mat)
+                bpy.context.collection.objects.unlink(intersection)
+                self.collections["Roads"].objects.link(intersection)
+
         # Add sidewalks around each block
         for gx in range(grid_size[0]):
             for gy in range(grid_size[1]):
@@ -676,7 +692,7 @@ class AssetCityGenerator:
             road_y = y * cell_size
             # Trees on both sides of the road
             for side in [-1, 1]:
-                tree_y = road_y + side * (self.road_width / 2 + 0.15)
+                tree_y = road_y + side * (self.road_width / 2 + 0.4)  # Offset trees from sidewalk
                 x = tree_spacing / 2
                 while x < grid_size[0] * cell_size:
                     # Skip intersections
@@ -706,7 +722,7 @@ class AssetCityGenerator:
         for x in range(grid_size[0] + 1):
             road_x = x * cell_size
             for side in [-1, 1]:
-                tree_x = road_x + side * (self.road_width / 2 + 0.15)
+                tree_x = road_x + side * (self.road_width / 2 + 0.4)  # Offset trees from sidewalk
                 y = tree_spacing / 2
                 while y < grid_size[1] * cell_size:
                     in_intersection = any(
@@ -796,7 +812,7 @@ class AssetCityGenerator:
 
                     dims = self.library.get_dimensions(asset_path)
                     max_dim = max(dims[0], dims[1])
-                    scale = 0.5 / max_dim if max_dim > 0 else 0.5
+                    scale = 0.35 / max_dim if max_dim > 0 else 0.35  # Reduced from 0.5
 
                     instance = self.library.create_instance(
                         asset_path,
