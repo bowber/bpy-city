@@ -1,0 +1,889 @@
+"""
+Asset-based city generator for bpy-city.
+Uses pre-made 3D assets (like Kenney's City Kit) to build cities.
+
+Supports:
+- Buildings (from City Kit Commercial)
+- Cars/Vehicles (from Car Kit)
+- Trees/Nature (from Nature Kit)
+- Traffic Lights & Signs (from City Kit Roads)
+- Street Furniture (from Furniture Kit)
+"""
+
+import bpy
+import os
+import math
+import random
+from typing import Optional
+from pathlib import Path
+
+
+class AssetLibrary:
+    """Manages loading and caching of 3D assets."""
+
+    def __init__(self, assets_dir: str):
+        self.assets_dir = Path(assets_dir)
+        self.loaded_objects: dict[str, bpy.types.Object] = {}
+        self.asset_dimensions: dict[str, tuple[float, float, float]] = {}
+
+    def scan_assets(self) -> dict[str, list[str]]:
+        """Scan directory for available assets, organized by category."""
+        categories = {
+            # Buildings (City Kit Commercial)
+            "buildings": [],
+            "skyscrapers": [],
+            "low_detail": [],
+            "details": [],
+            # Vehicles (Car Kit)
+            "cars": [],
+            "trucks": [],
+            "special_vehicles": [],
+            # Nature (Nature Kit)
+            "trees": [],
+            "bushes": [],
+            "flowers": [],
+            # Roads (City Kit Roads)
+            "traffic_lights": [],
+            "road_props": [],
+            # Furniture (outdoor-suitable)
+            "benches": [],
+            "street_furniture": [],
+        }
+
+        # Scan City Kit Commercial buildings
+        buildings_dir = self.assets_dir / "Models" / "GLB format"
+        if buildings_dir.exists():
+            for f in buildings_dir.glob("*.glb"):
+                name = f.stem
+                if "skyscraper" in name:
+                    categories["skyscrapers"].append(str(f))
+                elif "low-detail" in name:
+                    categories["low_detail"].append(str(f))
+                elif "detail" in name:
+                    categories["details"].append(str(f))
+                elif "building" in name:
+                    categories["buildings"].append(str(f))
+
+        # Scan Car Kit
+        cars_dir = self.assets_dir / "cars" / "Models" / "GLB format"
+        if cars_dir.exists():
+            for f in cars_dir.glob("*.glb"):
+                name = f.stem
+                # Skip debris, wheels, cones
+                if any(x in name for x in ["debris", "wheel", "cone", "box"]):
+                    continue
+                if any(x in name for x in ["truck", "delivery", "garbage"]):
+                    categories["trucks"].append(str(f))
+                elif any(x in name for x in ["ambulance", "firetruck", "police", "tractor"]):
+                    categories["special_vehicles"].append(str(f))
+                else:
+                    categories["cars"].append(str(f))
+
+        # Scan Nature Kit
+        nature_dir = self.assets_dir / "nature" / "Models" / "GLTF format"
+        if nature_dir.exists():
+            for f in nature_dir.glob("*.glb"):
+                name = f.stem
+                if "tree" in name:
+                    categories["trees"].append(str(f))
+                elif any(x in name for x in ["bush", "plant_bush"]):
+                    categories["bushes"].append(str(f))
+                elif "flower" in name:
+                    categories["flowers"].append(str(f))
+
+        # Scan City Kit Roads
+        roads_dir = self.assets_dir / "roads" / "Models" / "GLB format"
+        if roads_dir.exists():
+            for f in roads_dir.glob("*.glb"):
+                name = f.stem
+                if "light-" in name:
+                    categories["traffic_lights"].append(str(f))
+                elif any(x in name for x in ["construction", "sign"]):
+                    categories["road_props"].append(str(f))
+
+        # Scan Furniture Kit (outdoor-suitable items)
+        furniture_dir = self.assets_dir / "furniture" / "Models" / "GLTF format"
+        if furniture_dir.exists():
+            for f in furniture_dir.glob("*.glb"):
+                name = f.stem
+                if "bench" in name.lower():
+                    categories["benches"].append(str(f))
+                elif any(x in name.lower() for x in ["trashcan", "pottedplant", "plantsmall"]):
+                    categories["street_furniture"].append(str(f))
+
+        return categories
+
+    def load_asset(self, filepath: str, name: Optional[str] = None) -> bpy.types.Object:
+        """Load a GLB asset and return the main object."""
+        if filepath in self.loaded_objects:
+            return self.loaded_objects[filepath]
+
+        # Import the GLB
+        bpy.ops.import_scene.gltf(filepath=filepath)
+
+        # Get the imported objects (newest objects in scene)
+        imported = [obj for obj in bpy.context.selected_objects if obj.type == "MESH"]
+
+        if not imported:
+            raise ValueError(f"No mesh objects found in {filepath}")
+
+        # If multiple objects, join them
+        if len(imported) > 1:
+            bpy.ops.object.select_all(action="DESELECT")
+            for obj in imported:
+                obj.select_set(True)
+            bpy.context.view_layer.objects.active = imported[0]
+            bpy.ops.object.join()
+            main_obj = bpy.context.active_object
+        else:
+            main_obj = imported[0]
+
+        # Rename
+        asset_name = name or Path(filepath).stem
+        main_obj.name = f"Asset_{asset_name}"
+
+        # Store dimensions
+        self.asset_dimensions[filepath] = tuple(main_obj.dimensions)
+
+        # Hide the original (we'll create instances from it)
+        main_obj.hide_viewport = True
+        main_obj.hide_render = True
+
+        self.loaded_objects[filepath] = main_obj
+        return main_obj
+
+    def create_instance(
+        self,
+        filepath: str,
+        location: tuple[float, float, float],
+        rotation: float = 0.0,
+        scale: float = 1.0,
+    ) -> bpy.types.Object:
+        """Create an instance of a loaded asset."""
+        if filepath not in self.loaded_objects:
+            self.load_asset(filepath)
+
+        original = self.loaded_objects[filepath]
+
+        # Create linked duplicate (instance)
+        instance = bpy.data.objects.new(name=f"{original.name}_instance", object_data=original.data)
+
+        # Set transform
+        instance.location = location
+        instance.rotation_euler = (0, 0, rotation)
+        instance.scale = (scale, scale, scale)
+
+        # Link to scene
+        bpy.context.collection.objects.link(instance)
+
+        return instance
+
+    def get_dimensions(self, filepath: str) -> tuple[float, float, float]:
+        """Get dimensions of an asset (load if needed)."""
+        if filepath not in self.asset_dimensions:
+            self.load_asset(filepath)
+        return self.asset_dimensions[filepath]
+
+
+class AssetCityGenerator:
+    """
+    Generates a city using pre-made 3D assets.
+
+    Usage:
+        generator = AssetCityGenerator("/path/to/assets")
+        generator.generate(grid_size=(10, 10))
+    """
+
+    def __init__(
+        self,
+        assets_dir: str,
+        seed: Optional[int] = None,
+    ):
+        self.assets_dir = assets_dir
+        self.seed = seed or random.randint(0, 2**32 - 1)
+        self.rng = random.Random(self.seed)
+
+        self.library = AssetLibrary(assets_dir)
+        self.categories = self.library.scan_assets()
+
+        # City parameters
+        self.block_size = 4.0  # Size of each city block
+        self.road_width = 1.0
+        self.building_spacing = 0.2
+
+        # Stats
+        self.stats = {
+            "buildings": 0,
+            "skyscrapers": 0,
+            "cars": 0,
+            "trees": 0,
+            "traffic_lights": 0,
+            "street_furniture": 0,
+        }
+
+    def generate(
+        self,
+        grid_size: tuple[int, int] = (10, 10),
+        clean_scene: bool = True,
+        include_ground: bool = True,
+        include_skyscrapers: bool = True,
+        include_cars: bool = True,
+        include_trees: bool = True,
+        include_traffic_lights: bool = True,
+        include_street_furniture: bool = True,
+        car_density: float = 0.3,  # 0.0 to 1.0
+        tree_density: float = 0.5,  # 0.0 to 1.0
+    ) -> None:
+        """Generate the city."""
+        print(f"Generating asset-based city ({grid_size[0]}x{grid_size[1]})...")
+        print(f"Seed: {self.seed}")
+
+        total_assets = sum(len(v) for v in self.categories.values())
+        print(f"Available assets: {total_assets}")
+        for cat, assets in self.categories.items():
+            if assets:
+                print(f"  - {cat}: {len(assets)}")
+
+        if clean_scene:
+            self._clean_scene()
+
+        # Create collections
+        self._setup_collections()
+
+        # Generate ground
+        if include_ground:
+            self._create_ground(grid_size)
+
+        # Generate roads
+        self._create_roads(grid_size)
+
+        # Place buildings
+        self._place_buildings(grid_size, include_skyscrapers)
+
+        # Place cars on roads
+        if include_cars and (self.categories["cars"] or self.categories["trucks"]):
+            self._place_cars(grid_size, car_density)
+
+        # Place trees
+        if include_trees and self.categories["trees"]:
+            self._place_trees(grid_size, tree_density)
+
+        # Place traffic lights at intersections
+        if include_traffic_lights and self.categories["traffic_lights"]:
+            self._place_traffic_lights(grid_size)
+
+        # Place street furniture
+        if include_street_furniture:
+            self._place_street_furniture(grid_size)
+
+        # Setup lighting
+        self._setup_lighting()
+
+        # Setup camera
+        self._setup_camera(grid_size)
+
+        print(f"\nCity generated!")
+        for key, value in self.stats.items():
+            if value > 0:
+                print(f"  {key}: {value}")
+
+    def _clean_scene(self) -> None:
+        """Remove all objects from scene."""
+        bpy.ops.object.select_all(action="SELECT")
+        bpy.ops.object.delete()
+
+        # Clean orphan data
+        for block in [bpy.data.meshes, bpy.data.materials, bpy.data.images]:
+            for item in block:
+                if item.users == 0:
+                    block.remove(item)
+
+    def _setup_collections(self) -> None:
+        """Create collections for organization."""
+        self.collections = {}
+
+        for name in [
+            "Buildings",
+            "Skyscrapers",
+            "Roads",
+            "Ground",
+            "Cars",
+            "Trees",
+            "TrafficLights",
+            "StreetFurniture",
+        ]:
+            coll = bpy.data.collections.new(name)
+            bpy.context.scene.collection.children.link(coll)
+            self.collections[name] = coll
+
+    def _create_ground(self, grid_size: tuple[int, int]) -> None:
+        """Create ground plane."""
+        total_size = (
+            grid_size[0] * (self.block_size + self.road_width),
+            grid_size[1] * (self.block_size + self.road_width),
+        )
+
+        bpy.ops.mesh.primitive_plane_add(
+            size=1, location=(total_size[0] / 2, total_size[1] / 2, -0.01)
+        )
+        ground = bpy.context.active_object
+        ground.name = "Ground"
+        ground.scale = (total_size[0] * 1.2, total_size[1] * 1.2, 1)
+
+        # Green ground material
+        mat = bpy.data.materials.new("Ground_Mat")
+        mat.use_nodes = True
+        mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (
+            0.15,
+            0.4,
+            0.15,
+            1,
+        )
+        mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.9
+        ground.data.materials.append(mat)
+
+        # Move to collection
+        bpy.context.collection.objects.unlink(ground)
+        self.collections["Ground"].objects.link(ground)
+
+    def _create_roads(self, grid_size: tuple[int, int]) -> None:
+        """Create road grid."""
+        road_mat = bpy.data.materials.new("Road_Mat")
+        road_mat.use_nodes = True
+        road_mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (
+            0.2,
+            0.2,
+            0.22,
+            1,
+        )
+        road_mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.8
+
+        cell_size = self.block_size + self.road_width
+
+        # Horizontal roads
+        for y in range(grid_size[1] + 1):
+            bpy.ops.mesh.primitive_plane_add(size=1)
+            road = bpy.context.active_object
+            road.name = f"Road_H_{y}"
+            road.scale = (grid_size[0] * cell_size + self.road_width, self.road_width, 1)
+            road.location = (grid_size[0] * cell_size / 2, y * cell_size, 0)
+            road.data.materials.append(road_mat)
+
+            bpy.context.collection.objects.unlink(road)
+            self.collections["Roads"].objects.link(road)
+
+        # Vertical roads
+        for x in range(grid_size[0] + 1):
+            bpy.ops.mesh.primitive_plane_add(size=1)
+            road = bpy.context.active_object
+            road.name = f"Road_V_{x}"
+            road.scale = (self.road_width, grid_size[1] * cell_size + self.road_width, 1)
+            road.location = (x * cell_size, grid_size[1] * cell_size / 2, 0)
+            road.data.materials.append(road_mat)
+
+            bpy.context.collection.objects.unlink(road)
+            self.collections["Roads"].objects.link(road)
+
+    def _place_buildings(self, grid_size: tuple[int, int], include_skyscrapers: bool) -> None:
+        """Place buildings on the grid."""
+        cell_size = self.block_size + self.road_width
+
+        # Determine which cells get skyscrapers (center area)
+        center_x = grid_size[0] // 2
+        center_y = grid_size[1] // 2
+        cbd_radius = min(grid_size) // 4
+
+        for gx in range(grid_size[0]):
+            for gy in range(grid_size[1]):
+                # Block center position
+                block_x = gx * cell_size + self.road_width / 2 + self.block_size / 2
+                block_y = gy * cell_size + self.road_width / 2 + self.block_size / 2
+
+                # Check if in CBD (central business district)
+                dist_to_center = math.sqrt((gx - center_x) ** 2 + (gy - center_y) ** 2)
+                is_cbd = include_skyscrapers and dist_to_center < cbd_radius
+
+                if is_cbd and self.categories["skyscrapers"]:
+                    # Place skyscraper
+                    self._place_skyscraper(block_x, block_y)
+                else:
+                    # Place regular buildings (1-4 per block)
+                    self._place_block_buildings(block_x, block_y)
+
+    def _place_skyscraper(self, x: float, y: float) -> None:
+        """Place a skyscraper at position."""
+        if not self.categories["skyscrapers"]:
+            return
+
+        asset_path = self.rng.choice(self.categories["skyscrapers"])
+
+        # Random rotation (90 degree increments)
+        rotation = self.rng.choice([0, math.pi / 2, math.pi, -math.pi / 2])
+
+        # Scale to fit block
+        dims = self.library.get_dimensions(asset_path)
+        max_dim = max(dims[0], dims[1])
+        scale = (self.block_size * 0.9) / max_dim if max_dim > 0 else 1.0
+
+        instance = self.library.create_instance(
+            asset_path,
+            location=(x, y, 0),
+            rotation=rotation,
+            scale=scale,
+        )
+
+        # Move to collection
+        bpy.context.collection.objects.unlink(instance)
+        self.collections["Skyscrapers"].objects.link(instance)
+
+        self.stats["skyscrapers"] += 1
+
+    def _place_block_buildings(self, block_x: float, block_y: float) -> None:
+        """Place 1-4 buildings in a block."""
+        # Choose building assets
+        available = self.categories["buildings"] + self.categories["low_detail"]
+        if not available:
+            return
+
+        # Random number of buildings per block
+        num_buildings = self.rng.randint(1, 4)
+
+        # Subdivide block
+        half = self.block_size / 2 - self.building_spacing
+        positions = [
+            (-half / 2, -half / 2),
+            (half / 2, -half / 2),
+            (-half / 2, half / 2),
+            (half / 2, half / 2),
+        ]
+
+        self.rng.shuffle(positions)
+
+        for i in range(num_buildings):
+            asset_path = self.rng.choice(available)
+            px, py = positions[i]
+
+            # Random rotation
+            rotation = self.rng.choice([0, math.pi / 2, math.pi, -math.pi / 2])
+
+            # Scale to fit
+            dims = self.library.get_dimensions(asset_path)
+            max_dim = max(dims[0], dims[1])
+            scale = (half * 0.8) / max_dim if max_dim > 0 else 1.0
+
+            # Add some random scale variation
+            scale *= self.rng.uniform(0.7, 1.0)
+
+            instance = self.library.create_instance(
+                asset_path,
+                location=(block_x + px, block_y + py, 0),
+                rotation=rotation,
+                scale=scale,
+            )
+
+            # Move to collection
+            bpy.context.collection.objects.unlink(instance)
+            self.collections["Buildings"].objects.link(instance)
+
+            self.stats["buildings"] += 1
+
+    def _place_cars(self, grid_size: tuple[int, int], density: float) -> None:
+        """Place cars on roads."""
+        cell_size = self.block_size + self.road_width
+        all_cars = self.categories["cars"] + self.categories["trucks"]
+
+        if not all_cars:
+            return
+
+        # Place cars on horizontal roads
+        for y in range(grid_size[1] + 1):
+            road_y = y * cell_size
+            num_cars = int(grid_size[0] * density * 2)  # Cars per road
+
+            for _ in range(num_cars):
+                x = self.rng.uniform(0.5, grid_size[0] * cell_size - 0.5)
+
+                # Choose car type (more regular cars than trucks)
+                if self.categories["cars"] and self.rng.random() < 0.8:
+                    asset_path = self.rng.choice(self.categories["cars"])
+                else:
+                    asset_path = self.rng.choice(all_cars)
+
+                # Direction: either east or west
+                rotation = self.rng.choice([0, math.pi])
+
+                # Offset from road center for lanes
+                lane_offset = self.rng.choice([-0.2, 0.2])
+
+                dims = self.library.get_dimensions(asset_path)
+                max_dim = max(dims[0], dims[1])
+                scale = 0.4 / max_dim if max_dim > 0 else 0.4
+
+                instance = self.library.create_instance(
+                    asset_path,
+                    location=(x, road_y + lane_offset, 0.01),
+                    rotation=rotation,
+                    scale=scale,
+                )
+
+                bpy.context.collection.objects.unlink(instance)
+                self.collections["Cars"].objects.link(instance)
+                self.stats["cars"] += 1
+
+        # Place cars on vertical roads
+        for x in range(grid_size[0] + 1):
+            road_x = x * cell_size
+            num_cars = int(grid_size[1] * density * 2)
+
+            for _ in range(num_cars):
+                y = self.rng.uniform(0.5, grid_size[1] * cell_size - 0.5)
+
+                if self.categories["cars"] and self.rng.random() < 0.8:
+                    asset_path = self.rng.choice(self.categories["cars"])
+                else:
+                    asset_path = self.rng.choice(all_cars)
+
+                # Direction: either north or south
+                rotation = self.rng.choice([math.pi / 2, -math.pi / 2])
+
+                lane_offset = self.rng.choice([-0.2, 0.2])
+
+                dims = self.library.get_dimensions(asset_path)
+                max_dim = max(dims[0], dims[1])
+                scale = 0.4 / max_dim if max_dim > 0 else 0.4
+
+                instance = self.library.create_instance(
+                    asset_path,
+                    location=(road_x + lane_offset, y, 0.01),
+                    rotation=rotation,
+                    scale=scale,
+                )
+
+                bpy.context.collection.objects.unlink(instance)
+                self.collections["Cars"].objects.link(instance)
+                self.stats["cars"] += 1
+
+    def _place_trees(self, grid_size: tuple[int, int], density: float) -> None:
+        """Place trees around buildings."""
+        cell_size = self.block_size + self.road_width
+        trees = self.categories["trees"]
+        bushes = self.categories["bushes"]
+
+        if not trees:
+            return
+
+        for gx in range(grid_size[0]):
+            for gy in range(grid_size[1]):
+                # Skip some blocks randomly based on density
+                if self.rng.random() > density:
+                    continue
+
+                block_x = gx * cell_size + self.road_width / 2
+                block_y = gy * cell_size + self.road_width / 2
+
+                # Place 1-3 trees around the block edges (near sidewalk)
+                num_trees = self.rng.randint(1, 3)
+
+                # Positions along block edges
+                edge_positions = [
+                    (block_x + 0.3, block_y + self.block_size / 2),  # Left edge
+                    (block_x + self.block_size - 0.3, block_y + self.block_size / 2),  # Right edge
+                    (block_x + self.block_size / 2, block_y + 0.3),  # Bottom edge
+                    (block_x + self.block_size / 2, block_y + self.block_size - 0.3),  # Top edge
+                ]
+
+                self.rng.shuffle(edge_positions)
+
+                for i in range(min(num_trees, len(edge_positions))):
+                    asset_path = self.rng.choice(trees)
+                    tx, ty = edge_positions[i]
+
+                    # Add some random offset
+                    tx += self.rng.uniform(-0.1, 0.1)
+                    ty += self.rng.uniform(-0.1, 0.1)
+
+                    dims = self.library.get_dimensions(asset_path)
+                    max_dim = max(dims[0], dims[1], dims[2])
+                    # Trees should be roughly 1-2 units tall
+                    scale = self.rng.uniform(0.3, 0.6) / max_dim if max_dim > 0 else 0.5
+
+                    rotation = self.rng.uniform(0, 2 * math.pi)
+
+                    instance = self.library.create_instance(
+                        asset_path,
+                        location=(tx, ty, 0),
+                        rotation=rotation,
+                        scale=scale,
+                    )
+
+                    bpy.context.collection.objects.unlink(instance)
+                    self.collections["Trees"].objects.link(instance)
+                    self.stats["trees"] += 1
+
+                # Maybe add some bushes too
+                if bushes and self.rng.random() < 0.3:
+                    asset_path = self.rng.choice(bushes)
+                    bx = block_x + self.rng.uniform(0.2, self.block_size - 0.2)
+                    by = block_y + self.rng.uniform(0.2, self.block_size - 0.2)
+
+                    dims = self.library.get_dimensions(asset_path)
+                    max_dim = max(dims[0], dims[1])
+                    scale = 0.3 / max_dim if max_dim > 0 else 0.3
+
+                    instance = self.library.create_instance(
+                        asset_path,
+                        location=(bx, by, 0),
+                        rotation=self.rng.uniform(0, 2 * math.pi),
+                        scale=scale,
+                    )
+
+                    bpy.context.collection.objects.unlink(instance)
+                    self.collections["Trees"].objects.link(instance)
+
+    def _place_traffic_lights(self, grid_size: tuple[int, int]) -> None:
+        """Place traffic lights at intersections."""
+        cell_size = self.block_size + self.road_width
+        lights = self.categories["traffic_lights"]
+
+        if not lights:
+            return
+
+        # Place at every other intersection to avoid clutter
+        for x in range(0, grid_size[0] + 1, 2):
+            for y in range(0, grid_size[1] + 1, 2):
+                # Skip corners
+                if (x == 0 or x == grid_size[0]) and (y == 0 or y == grid_size[1]):
+                    continue
+
+                intersection_x = x * cell_size
+                intersection_y = y * cell_size
+
+                # Place one traffic light per intersection corner (randomly pick 1-2 corners)
+                corners = [
+                    (intersection_x - 0.4, intersection_y - 0.4, 0),
+                    (intersection_x + 0.4, intersection_y - 0.4, math.pi / 2),
+                    (intersection_x + 0.4, intersection_y + 0.4, math.pi),
+                    (intersection_x - 0.4, intersection_y + 0.4, -math.pi / 2),
+                ]
+
+                num_lights = self.rng.randint(1, 2)
+                self.rng.shuffle(corners)
+
+                for i in range(num_lights):
+                    asset_path = self.rng.choice(lights)
+                    cx, cy, rot = corners[i]
+
+                    dims = self.library.get_dimensions(asset_path)
+                    max_dim = max(dims[0], dims[1])
+                    scale = 0.5 / max_dim if max_dim > 0 else 0.5
+
+                    instance = self.library.create_instance(
+                        asset_path,
+                        location=(cx, cy, 0),
+                        rotation=rot,
+                        scale=scale,
+                    )
+
+                    bpy.context.collection.objects.unlink(instance)
+                    self.collections["TrafficLights"].objects.link(instance)
+                    self.stats["traffic_lights"] += 1
+
+    def _place_street_furniture(self, grid_size: tuple[int, int]) -> None:
+        """Place benches, trash cans, and potted plants."""
+        cell_size = self.block_size + self.road_width
+        benches = self.categories["benches"]
+        furniture = self.categories["street_furniture"]
+
+        all_furniture = benches + furniture
+        if not all_furniture:
+            return
+
+        # Place furniture along some blocks
+        for gx in range(grid_size[0]):
+            for gy in range(grid_size[1]):
+                # Only place furniture on ~30% of blocks
+                if self.rng.random() > 0.3:
+                    continue
+
+                block_x = gx * cell_size + self.road_width / 2
+                block_y = gy * cell_size + self.road_width / 2
+
+                # Place 1-2 items near block edges (sidewalk area)
+                num_items = self.rng.randint(1, 2)
+
+                positions = [
+                    (block_x + 0.2, block_y + self.block_size / 2, 0),  # Left edge, facing street
+                    (
+                        block_x + self.block_size - 0.2,
+                        block_y + self.block_size / 2,
+                        math.pi,
+                    ),  # Right edge
+                    (block_x + self.block_size / 2, block_y + 0.2, -math.pi / 2),  # Bottom edge
+                    (
+                        block_x + self.block_size / 2,
+                        block_y + self.block_size - 0.2,
+                        math.pi / 2,
+                    ),  # Top edge
+                ]
+
+                self.rng.shuffle(positions)
+
+                for i in range(num_items):
+                    # Prefer benches over other furniture
+                    if benches and self.rng.random() < 0.6:
+                        asset_path = self.rng.choice(benches)
+                    else:
+                        asset_path = self.rng.choice(all_furniture)
+
+                    fx, fy, rot = positions[i]
+
+                    dims = self.library.get_dimensions(asset_path)
+                    max_dim = max(dims[0], dims[1])
+                    scale = 0.25 / max_dim if max_dim > 0 else 0.25
+
+                    instance = self.library.create_instance(
+                        asset_path,
+                        location=(fx, fy, 0),
+                        rotation=rot,
+                        scale=scale,
+                    )
+
+                    bpy.context.collection.objects.unlink(instance)
+                    self.collections["StreetFurniture"].objects.link(instance)
+                    self.stats["street_furniture"] += 1
+
+    def _setup_lighting(self) -> None:
+        """Setup scene lighting."""
+        # Sun light
+        sun_data = bpy.data.lights.new(name="Sun", type="SUN")
+        sun_data.energy = 5.0
+        sun_data.color = (1.0, 0.95, 0.9)
+
+        sun = bpy.data.objects.new("Sun", sun_data)
+        sun.rotation_euler = (0.8, 0.2, 0.5)
+        bpy.context.collection.objects.link(sun)
+
+        # World background
+        world = bpy.context.scene.world
+        if world is None:
+            world = bpy.data.worlds.new("World")
+            bpy.context.scene.world = world
+
+        world.use_nodes = True
+        bg = world.node_tree.nodes.get("Background")
+        if bg:
+            bg.inputs["Color"].default_value = (0.5, 0.7, 1.0, 1.0)
+            bg.inputs["Strength"].default_value = 1.0
+
+    def _setup_camera(self, grid_size: tuple[int, int]) -> None:
+        """Setup camera to view the city."""
+        total_size = max(grid_size) * (self.block_size + self.road_width)
+
+        cam_data = bpy.data.cameras.new("Camera")
+        cam_data.lens = 35
+
+        camera = bpy.data.objects.new("Camera", cam_data)
+        camera.location = (total_size * 0.8, -total_size * 0.3, total_size * 0.5)
+        camera.rotation_euler = (1.1, 0, 0.8)
+
+        bpy.context.collection.objects.link(camera)
+        bpy.context.scene.camera = camera
+
+
+def generate_asset_city(
+    grid_size: tuple[int, int] = (10, 10),
+    seed: Optional[int] = None,
+    output_path: Optional[str] = None,
+    **kwargs,
+) -> None:
+    """
+    Quick function to generate an asset-based city.
+
+    Args:
+        grid_size: City grid dimensions
+        seed: Random seed
+        output_path: Path to save .blend file
+        **kwargs: Additional arguments passed to generator.generate()
+    """
+    # Find assets directory
+    script_dir = Path(__file__).parent.parent
+    assets_dir = script_dir / "assets"
+
+    if not assets_dir.exists():
+        raise FileNotFoundError(f"Assets directory not found: {assets_dir}")
+
+    generator = AssetCityGenerator(str(assets_dir), seed=seed)
+    generator.generate(grid_size=grid_size, **kwargs)
+
+    if output_path:
+        bpy.ops.wm.save_as_mainfile(filepath=output_path)
+        print(f"Saved to: {output_path}")
+
+
+# CLI support
+if __name__ == "__main__":
+    import sys
+
+    # Parse args after '--'
+    try:
+        idx = sys.argv.index("--")
+        args = sys.argv[idx + 1 :]
+    except ValueError:
+        args = []
+
+    # Defaults
+    grid_x, grid_y = 8, 8
+    output = "asset_city.blend"
+    seed = None
+    car_density = 0.3
+    tree_density = 0.5
+    no_cars = False
+    no_trees = False
+    no_traffic = False
+    no_furniture = False
+
+    # Simple arg parsing
+    i = 0
+    while i < len(args):
+        if args[i] == "--size" and i + 2 < len(args):
+            grid_x = int(args[i + 1])
+            grid_y = int(args[i + 2])
+            i += 3
+        elif args[i] == "--output" and i + 1 < len(args):
+            output = args[i + 1]
+            i += 2
+        elif args[i] == "--seed" and i + 1 < len(args):
+            seed = int(args[i + 1])
+            i += 2
+        elif args[i] == "--car-density" and i + 1 < len(args):
+            car_density = float(args[i + 1])
+            i += 2
+        elif args[i] == "--tree-density" and i + 1 < len(args):
+            tree_density = float(args[i + 1])
+            i += 2
+        elif args[i] == "--no-cars":
+            no_cars = True
+            i += 1
+        elif args[i] == "--no-trees":
+            no_trees = True
+            i += 1
+        elif args[i] == "--no-traffic":
+            no_traffic = True
+            i += 1
+        elif args[i] == "--no-furniture":
+            no_furniture = True
+            i += 1
+        else:
+            i += 1
+
+    generate_asset_city(
+        grid_size=(grid_x, grid_y),
+        seed=seed,
+        output_path=output,
+        include_cars=not no_cars,
+        include_trees=not no_trees,
+        include_traffic_lights=not no_traffic,
+        include_street_furniture=not no_furniture,
+        car_density=car_density,
+        tree_density=tree_density,
+    )

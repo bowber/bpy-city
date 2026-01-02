@@ -1,0 +1,11 @@
+# bpy-city requirements
+# Note: bpy (Blender Python) is provided by Blender itself
+# This file lists additional dependencies if running outside Blender
+
+# Development dependencies
+pytest>=7.0
+black>=23.0
+ruff>=0.1.0
+
+# Optional: For standalone bpy module (if not running inside Blender)
+# bpy>=4.0  # Uncomment if using standalone bpy module
