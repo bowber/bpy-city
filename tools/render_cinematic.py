@@ -137,24 +137,36 @@ def find_safe_position(
 
 
 def setup_render_settings(fps: int = 30, resolution: tuple = (1920, 1080)):
-    """Configure render settings for video output."""
+    """Configure render settings for fast EEVEE video output."""
     scene = bpy.context.scene
 
     # Use EEVEE for fast rendering
-    scene.render.engine = "BLENDER_EEVEE"
-    scene.eevee.taa_render_samples = (
-        8  # 8 samples is good enough for video (motion hides artifacts)
-    )
+    scene.render.engine = "BLENDER_EEVEE_NEXT"
 
-    # Disable expensive effects that aren't noticeable in motion
-    scene.eevee.use_ssr = False  # Screen space reflections - expensive
-    scene.eevee.use_gtao = False  # Ambient occlusion - can disable for speed
-    scene.eevee.use_bloom = False  # Bloom effect
-    scene.eevee.use_motion_blur = False  # Motion blur
+    # === KEY EEVEE OPTIMIZATIONS ===
 
-    # Simplify shadows for speed
-    scene.eevee.shadow_cube_size = "512"  # Default is 512, keep it
-    scene.eevee.shadow_cascade_size = "1024"  # Smaller cascades
+    # 1. Lower TAA samples - 8 is good for video (motion hides aliasing)
+    scene.eevee.taa_samples = 8
+
+    # 2. Disable ray-tracing features (biggest speed gains)
+    scene.eevee.use_raytracing = False  # Disables all ray-traced effects
+
+    # 3. Simplify shadows
+    scene.eevee.shadow_ray_count = 1  # Minimum shadow rays
+    scene.eevee.shadow_step_count = 6  # Lower = faster
+
+    # 4. Disable volumetrics (expensive if present)
+    scene.eevee.use_volumetric_lights = False
+
+    # 5. Use fast GI approximation
+    scene.eevee.use_gtao = True  # Keep AO for depth, it's cheap
+    scene.eevee.gtao_distance = 0.5  # Shorter distance = faster
+
+    # 6. Disable post-processing we don't need
+    scene.eevee.use_bloom = False
+    scene.eevee.use_motion_blur = False
+
+    # === GENERAL RENDER SETTINGS ===
 
     # Resolution
     scene.render.resolution_x = resolution[0]
@@ -164,13 +176,19 @@ def setup_render_settings(fps: int = 30, resolution: tuple = (1920, 1080)):
     # Frame rate
     scene.render.fps = fps
 
-    # Use multiple threads
+    # Use GPU if available, auto threads
     scene.render.threads_mode = "AUTO"
 
-    # Output format - JPEG sequence (fast encoding)
-    scene.render.image_settings.file_format = "JPEG"
-    scene.render.image_settings.color_mode = "RGB"
-    scene.render.image_settings.quality = 85  # 85 is visually identical to 90, smaller files
+    # Simplify scene during render (reduces geometry complexity)
+    scene.render.use_simplify = True
+    scene.render.simplify_subdivision_render = 1  # Max subdivision level
+
+    # === OUTPUT: Direct to video (skip frame sequence) ===
+    scene.render.image_settings.file_format = "FFMPEG"
+    scene.render.ffmpeg.format = "MPEG4"
+    scene.render.ffmpeg.codec = "H264"
+    scene.render.ffmpeg.constant_rate_factor = "MEDIUM"  # Good quality/size balance
+    scene.render.ffmpeg.ffmpeg_preset = "FAST"  # Encoding speed
 
 
 def create_cinematic_camera(name: str = "CinematicCamera") -> bpy.types.Object:
@@ -413,41 +431,6 @@ def create_city_intro_animation(
     return total_frames
 
 
-def convert_to_video(frame_dir: str, output_path: str, fps: int = 30):
-    """Convert PNG sequence to MP4 video using ffmpeg."""
-    import subprocess
-
-    frame_pattern = os.path.join(frame_dir, "frame_%04d.jpg")
-
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-framerate",
-        str(fps),
-        "-i",
-        frame_pattern,
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        "23",
-        "-pix_fmt",
-        "yuv420p",
-        output_path,
-    ]
-
-    print(f"Converting frames to video: {output_path}")
-    result = subprocess.run(cmd, capture_output=True, text=True)
-
-    if result.returncode != 0:
-        print(f"FFmpeg error: {result.stderr}")
-        return False
-
-    print(f"Video saved: {output_path}")
-    return True
-
-
 def render_cinematic(blend_file: str, output_path: str, duration: float = 60, fps: int = 30):
     """Load city and render cinematic flythrough video."""
 
@@ -473,36 +456,19 @@ def render_cinematic(blend_file: str, output_path: str, duration: float = 60, fp
     total_frames = create_city_intro_animation(camera, bounds, duration, fps)
     print(f"Animation created: {total_frames} frames")
 
-    # Create frame output directory
+    # Ensure output directory exists
     output_dir = Path(output_path).parent
-    frame_dir = output_dir / "cinematic_frames"
-    frame_dir.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Set output path for PNG sequence
-    frame_path = str(frame_dir / "frame_")
-    bpy.context.scene.render.filepath = frame_path
+    # Set output path - direct to video file
+    bpy.context.scene.render.filepath = output_path
 
-    # Render animation
-    print(f"Rendering {total_frames} frames to: {frame_dir}")
+    # Render animation directly to video
+    print(f"Rendering {total_frames} frames directly to: {output_path}")
     print("This may take several minutes...")
     bpy.ops.render.render(animation=True)
 
-    print(f"Frames rendered to: {frame_dir}")
-
-    # Convert to video using ffmpeg
-    if convert_to_video(str(frame_dir), output_path, fps):
-        print(f"\nCinematic video saved to: {output_path}")
-        # Clean up frames
-        print("Cleaning up frame files...")
-        for f in frame_dir.glob("*.jpg"):
-            f.unlink()
-        frame_dir.rmdir()
-        print("Cleanup complete.")
-    else:
-        print(f"\nFrames saved to: {frame_dir}")
-        print(
-            "Convert manually with: ffmpeg -framerate 30 -i frame_%04d.png -c:v libx264 -pix_fmt yuv420p output.mp4"
-        )
+    print(f"\nCinematic video saved to: {output_path}")
 
 
 if __name__ == "__main__":
