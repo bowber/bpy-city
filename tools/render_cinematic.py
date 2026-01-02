@@ -241,12 +241,14 @@ def create_city_intro_animation(
     """
     Create a cinematic city introduction animation with collision avoidance.
 
+    The camera ALWAYS looks at the city center to avoid looking outside.
+    Animation covers all corners with a full 720° orbit (2 complete rotations).
+
     The animation sequence (for 60s default):
-    1. High dramatic overview (0-10s) - Establishes the city from above
-    2. Orbit around city (10-20s) - 180-degree orbit at medium height
-    3. Descend toward perimeter (20-30s) - Swoop down staying outside
-    4. Cruise along edge (30-45s) - Travel along city perimeter
-    5. Rise for final panorama (45-60s) - Pull back and up for finale
+    1. High establishing shot (0-8s) - Wide overview from above
+    2. First full orbit - high altitude (8-28s) - 360° at high level
+    3. Second full orbit - low altitude (28-52s) - 360° closer to buildings
+    4. Final rise and panorama (52-60s) - Pull back for finale
     """
     cx = bounds["center_x"]
     cy = bounds["center_y"]
@@ -258,151 +260,128 @@ def create_city_intro_animation(
     print(f"Found {len(buildings)} buildings for collision detection")
 
     # Safe distances - stay outside the city footprint
-    outer_radius = size * 0.7  # Distance from center to stay outside
-    safe_height_high = max_z + size * 0.5  # High above buildings
-    safe_height_mid = max_z + 5  # Just above tallest building
-    safe_height_low = max_z * 0.5 + 3  # Mid-height with margin
+    outer_radius = size * 0.75  # Distance from center to orbit
+    safe_height_high = max_z + size * 0.4  # High above buildings
+    safe_height_mid = max_z + 3  # Just above tallest building
+    safe_height_low = max_z * 0.6 + 2  # Mid-height with margin
 
     total_frames = int(duration_seconds * fps)
 
-    # Calculate section boundaries (in frames)
-    # Section 1: 0-10s (establishing)
-    # Section 2: 10-20s (orbit)
-    # Section 3: 20-30s (descend)
-    # Section 4: 30-45s (cruise)
-    # Section 5: 45-60s (finale)
+    # City center target - camera ALWAYS looks here (with slight height variation)
+    # This prevents the camera from ever looking outside the city
+    city_target_high = (cx, cy, max_z * 0.3)
+    city_target_mid = (cx, cy, max_z * 0.2)
+    city_target_low = (cx, cy, max_z * 0.15)
 
-    s1_end = int(total_frames * 10 / 60)
-    s2_end = int(total_frames * 20 / 60)
-    s3_end = int(total_frames * 30 / 60)
-    s4_end = int(total_frames * 45 / 60)
+    # Calculate section boundaries (in frames)
+    s1_end = int(total_frames * 8 / 60)  # End of establishing (8s)
+    s2_end = int(total_frames * 28 / 60)  # End of first orbit (28s)
+    s3_end = int(total_frames * 52 / 60)  # End of second orbit (52s)
+    # s3_end to total_frames is finale
 
     keyframes = []
 
-    # ===== SECTION 1: High dramatic overview (0-10s) =====
-    # Start very far and high, slowly approaching
-
-    # Frame 1: Very wide establishing shot
-    pos = Vector((cx + size * 1.2, cy - size * 1.0, safe_height_high))
-    pos = find_safe_position(pos, buildings, bounds)
-    keyframes.append((1, pos, (cx, cy, max_z * 0.3), 50))
-
-    # End of section 1: Closer but still high
-    pos = Vector((cx + size * 0.8, cy - size * 0.6, safe_height_high * 0.8))
-    pos = find_safe_position(pos, buildings, bounds)
-    keyframes.append((s1_end, pos, (cx, cy, max_z * 0.2), 40))
-
-    # ===== SECTION 2: Orbit around city (10-20s) =====
-    # Smooth 180-degree orbit at medium-high altitude
-
-    # Orbit waypoint 1 (90 degrees around)
-    angle1 = math.pi * 0.5
+    # ===== SECTION 1: High establishing shot (0-8s) =====
+    # Start position - corner view
+    start_angle = -math.pi * 0.25  # Start from SE corner
     pos = Vector(
         (
-            cx + outer_radius * math.cos(angle1),
-            cy + outer_radius * math.sin(angle1),
+            cx + size * 1.0 * math.cos(start_angle),
+            cy + size * 1.0 * math.sin(start_angle),
+            safe_height_high,
+        )
+    )
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((1, pos, city_target_high, 45))
+
+    # Move closer while starting orbit
+    angle = start_angle + math.pi * 0.15
+    pos = Vector(
+        (
+            cx + outer_radius * 1.1 * math.cos(angle),
+            cy + outer_radius * 1.1 * math.sin(angle),
+            safe_height_high * 0.9,
+        )
+    )
+    pos = find_safe_position(pos, buildings, bounds)
+    keyframes.append((s1_end, pos, city_target_high, 40))
+
+    # ===== SECTION 2: First full orbit - high altitude (8-28s) =====
+    # Complete 360° orbit at high altitude, 8 waypoints for smooth motion
+    orbit1_frames = s2_end - s1_end
+    orbit1_waypoints = 8
+    for i in range(orbit1_waypoints):
+        progress = (i + 1) / orbit1_waypoints
+        angle = start_angle + math.pi * 0.15 + (2 * math.pi * progress)
+        frame = s1_end + int(orbit1_frames * progress)
+
+        # Gradually descend during first orbit
+        height = safe_height_high * 0.9 - (safe_height_high * 0.9 - safe_height_mid) * progress
+
+        pos = Vector(
+            (cx + outer_radius * math.cos(angle), cy + outer_radius * math.sin(angle), height)
+        )
+        pos = find_safe_position(pos, buildings, bounds)
+
+        # Interpolate target height
+        target = city_target_high if progress < 0.5 else city_target_mid
+        lens = 40 - (progress * 8)  # 40 -> 32
+
+        keyframes.append((frame, pos, target, lens))
+
+    # ===== SECTION 3: Second full orbit - lower altitude (28-52s) =====
+    # Complete another 360° orbit at lower altitude, closer to buildings
+    # 10 waypoints for more detail at lower level
+    orbit2_frames = s3_end - s2_end
+    orbit2_waypoints = 10
+    start_angle2 = angle  # Continue from where we left off
+
+    for i in range(orbit2_waypoints):
+        progress = (i + 1) / orbit2_waypoints
+        angle = start_angle2 + (2 * math.pi * progress)
+        frame = s2_end + int(orbit2_frames * progress)
+
+        # Vary height slightly for dynamic feel
+        height_variation = math.sin(progress * math.pi * 2) * 2
+        height = safe_height_low + height_variation
+
+        # Slightly vary radius to get closer/farther
+        radius_variation = 1.0 + math.sin(progress * math.pi * 4) * 0.1
+        radius = outer_radius * 0.85 * radius_variation
+
+        pos = Vector((cx + radius * math.cos(angle), cy + radius * math.sin(angle), height))
+        pos = find_safe_position(pos, buildings, bounds)
+
+        lens = 32 + (math.sin(progress * math.pi * 2) * 5)  # Vary lens 27-37
+
+        keyframes.append((frame, pos, city_target_low, lens))
+
+    # ===== SECTION 4: Final rise and panorama (52-60s) =====
+    # Rise up and pull back for grand finale
+    finale_frames = total_frames - s3_end
+    final_angle = angle  # Continue from last position
+
+    # Rise waypoint
+    pos = Vector(
+        (
+            cx + outer_radius * 0.9 * math.cos(final_angle + math.pi * 0.25),
+            cy + outer_radius * 0.9 * math.sin(final_angle + math.pi * 0.25),
             safe_height_mid,
         )
     )
     pos = find_safe_position(pos, buildings, bounds)
-    keyframes.append((int(s1_end + (s2_end - s1_end) * 0.5), pos, (cx, cy, max_z * 0.3), 35))
+    keyframes.append((s3_end + int(finale_frames * 0.4), pos, city_target_mid, 35))
 
-    # Orbit waypoint 2 (180 degrees - opposite side)
-    angle2 = math.pi
+    # Final wide shot
     pos = Vector(
         (
-            cx + outer_radius * math.cos(angle2),
-            cy + outer_radius * math.sin(angle2),
-            safe_height_mid * 0.9,
+            cx + size * 1.0 * math.cos(final_angle + math.pi * 0.4),
+            cy + size * 1.0 * math.sin(final_angle + math.pi * 0.4),
+            safe_height_high * 0.85,
         )
     )
     pos = find_safe_position(pos, buildings, bounds)
-    keyframes.append((s2_end, pos, (cx, cy, max_z * 0.25), 35))
-
-    # ===== SECTION 3: Descend toward perimeter (20-30s) =====
-    # Swoop down while staying on the outside edge
-
-    # Descend waypoint 1
-    angle3 = math.pi * 1.25
-    pos = Vector(
-        (
-            cx + outer_radius * 0.9 * math.cos(angle3),
-            cy + outer_radius * 0.9 * math.sin(angle3),
-            safe_height_low,
-        )
-    )
-    pos = find_safe_position(pos, buildings, bounds)
-    keyframes.append((int(s2_end + (s3_end - s2_end) * 0.5), pos, (cx, cy, max_z * 0.2), 32))
-
-    # Descend waypoint 2 - lower
-    angle4 = math.pi * 1.5
-    pos = Vector(
-        (
-            cx + outer_radius * 0.85 * math.cos(angle4),
-            cy + outer_radius * 0.85 * math.sin(angle4),
-            safe_height_low * 0.7,
-        )
-    )
-    pos = find_safe_position(pos, buildings, bounds)
-    keyframes.append((s3_end, pos, (cx + size * 0.1, cy + size * 0.1, max_z * 0.15), 28))
-
-    # ===== SECTION 4: Cruise along edge (30-45s) =====
-    # Travel along the city perimeter at a moderate height
-
-    # Multiple waypoints for smooth cruise
-    cruise_height = max(safe_height_low * 0.5, max_z * 0.4)
-
-    # Cruise waypoint 1
-    angle5 = math.pi * 1.75
-    pos = Vector(
-        (
-            cx + outer_radius * 0.8 * math.cos(angle5),
-            cy + outer_radius * 0.8 * math.sin(angle5),
-            cruise_height,
-        )
-    )
-    pos = find_safe_position(pos, buildings, bounds)
-    look_at = (cx + size * 0.15, cy, max_z * 0.2)
-    keyframes.append((int(s3_end + (s4_end - s3_end) * 0.33), pos, look_at, 35))
-
-    # Cruise waypoint 2
-    angle6 = math.pi * 2.0
-    pos = Vector(
-        (
-            cx + outer_radius * 0.75 * math.cos(angle6),
-            cy + outer_radius * 0.75 * math.sin(angle6),
-            cruise_height * 1.1,
-        )
-    )
-    pos = find_safe_position(pos, buildings, bounds)
-    look_at = (cx - size * 0.1, cy + size * 0.1, max_z * 0.25)
-    keyframes.append((int(s3_end + (s4_end - s3_end) * 0.66), pos, look_at, 35))
-
-    # Cruise waypoint 3
-    angle7 = math.pi * 2.25
-    pos = Vector(
-        (
-            cx + outer_radius * 0.7 * math.cos(angle7),
-            cy + outer_radius * 0.7 * math.sin(angle7),
-            cruise_height * 1.2,
-        )
-    )
-    pos = find_safe_position(pos, buildings, bounds)
-    look_at = (cx, cy + size * 0.15, max_z * 0.3)
-    keyframes.append((s4_end, pos, look_at, 32))
-
-    # ===== SECTION 5: Rise for final panorama (45-60s) =====
-    # Gradually rise and pull back for grand finale
-
-    # Rise waypoint 1
-    pos = Vector((cx + outer_radius * 0.6, cy + outer_radius * 0.4, safe_height_mid * 0.8))
-    pos = find_safe_position(pos, buildings, bounds)
-    keyframes.append((int(s4_end + (total_frames - s4_end) * 0.5), pos, (cx, cy, max_z * 0.3), 35))
-
-    # Final frame: Wide panoramic shot
-    pos = Vector((cx + size * 0.9, cy - size * 0.5, safe_height_high * 0.7))
-    pos = find_safe_position(pos, buildings, bounds)
-    keyframes.append((total_frames, pos, (cx, cy, max_z * 0.25), 40))
+    keyframes.append((total_frames, pos, city_target_high, 45))
 
     # Apply all keyframes
     for frame, location, look_at, lens in keyframes:
