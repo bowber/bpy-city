@@ -1,6 +1,8 @@
 # BPY-City
 
-An asset-based procedural city generator for Blender 5.0.
+A test project for exploring Blender's Python API (bpy) capabilities.
+
+This asset-based procedural city generator for Blender 5.0 serves as a sandbox for testing and demonstrating bpy functionality, including mesh manipulation, asset importing, instancing, and scene management.
 
 Generate realistic cities using pre-made 3D assets with automatic placement of buildings, vehicles, trees, and street furniture.
 
